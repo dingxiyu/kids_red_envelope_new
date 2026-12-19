@@ -1169,7 +1169,6 @@ class _AddLiabilityDialogState extends State<_AddLiabilityDialog> {
   void dispose() {
     _titleCtrl.dispose();
     _amountCtrl.dispose();
-    _yieldCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
   }
@@ -2074,6 +2073,7 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
     _currentPriceCtrl.dispose();
     _feeCtrl.dispose();
     _amountCtrl.dispose();
+    _yieldCtrl.dispose();
     super.dispose();
   }
 
