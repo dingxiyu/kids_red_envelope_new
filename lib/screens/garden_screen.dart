@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/warm_cards.dart';
+import 'dividend_forecast_screen.dart';
 
 class GardenScreen extends StatelessWidget {
   const GardenScreen({super.key, required this.overview});
@@ -86,6 +87,56 @@ class GardenScreen extends StatelessWidget {
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SoftCard(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFE6F8F1), Color(0xFFE7F3FF)],
+          ),
+          borderColor: const Color(0xAAFFFFFF),
+          radius: 20,
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DividendForecastScreen(overview: overview),
+              ),
+            );
+          },
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  gradient: AppColors.assetGoalGradient,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(Icons.auto_graph_rounded, color: Colors.white, size: 21),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '一年股息预测',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.inkSlate),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      overview.projectedAnnualDividendMinor > 0
+                          ? '预计可下蛋 ${MoneyMath.formatMinor(overview.projectedAnnualDividendMinor)}（月均 ${MoneyMath.formatMinor(overview.projectedMonthlyDividendMinor)}）'
+                          : '默认 0% 无股息 · 点这里查看预测与设置引导',
+                      style: const TextStyle(fontSize: 11.8, color: AppColors.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_forward_ios_rounded, size: 15, color: AppColors.growTeal),
             ],
           ),
         ),

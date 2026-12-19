@@ -8,7 +8,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'kids_red_envelope_v2.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
 
   Database? _db;
 
@@ -40,6 +40,9 @@ class AppDatabase {
         }
         if (oldVersion < 3) {
           await _migrateV2ToV3(db);
+        }
+        if (oldVersion < 4) {
+          await _migrateV3ToV4(db);
         }
       },
     );
@@ -120,6 +123,16 @@ class AppDatabase {
     );
     await db.execute(
       "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');",
+    );
+  }
+
+
+  Future<void> _migrateV3ToV4(Database db) async {
+    await _addColumnIfMissing(
+      db,
+      'assets',
+      'dividend_yield_bps',
+      'ALTER TABLE assets ADD COLUMN dividend_yield_bps INTEGER NOT NULL DEFAULT 0;',
     );
   }
 

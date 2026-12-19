@@ -483,10 +483,13 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
 
   Future<void> _showAddAssetDialog() async {
     final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    final templates = await widget.repository.getSavedStockTemplates();
+    if (!mounted) return;
     final result = await showDialog<_AddAssetResult>(
       context: context,
       builder: (_) => _AddAssetDialog(
         children: children,
+        templates: templates,
         initialChildId: children.isNotEmpty ? (_filterChildId ?? children.first.id) : null,
       ),
     );
@@ -499,6 +502,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
       market: result.market,
       currency: result.currency,
       thesisNote: result.thesisNote,
+      dividendYieldBps: result.dividendYieldBps,
       childId: result.childId,
       qtyScaled: result.qtyScaled,
       costPriceScaled: result.costPriceScaled,
@@ -549,6 +553,12 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           assetId: result.assetId,
           priceScaled: result.priceScaled!,
           currency: asset.currency,
+        );
+      }
+      if (result.dividendYieldBps != null) {
+        await widget.repository.updateAssetDividendYield(
+          assetId: result.assetId,
+          dividendYieldBps: result.dividendYieldBps!,
         );
       }
     } else {
@@ -1159,6 +1169,7 @@ class _AddLiabilityDialogState extends State<_AddLiabilityDialog> {
   void dispose() {
     _titleCtrl.dispose();
     _amountCtrl.dispose();
+    _yieldCtrl.dispose();
     _noteCtrl.dispose();
     super.dispose();
   }
@@ -1579,6 +1590,7 @@ class _AddAssetResult {
     required this.market,
     required this.currency,
     this.thesisNote,
+    this.dividendYieldBps = 0,
     this.childId,
     this.qtyScaled,
     this.costPriceScaled,
@@ -1593,6 +1605,7 @@ class _AddAssetResult {
   final String market;
   final String currency;
   final String? thesisNote;
+  final int dividendYieldBps;
   final int? childId;
   final int? qtyScaled;
   final int? costPriceScaled;
@@ -1604,10 +1617,12 @@ class _AddAssetResult {
 class _AddAssetDialog extends StatefulWidget {
   const _AddAssetDialog({
     required this.children,
+    required this.templates,
     required this.initialChildId,
   });
 
   final List<ChildProfile> children;
+  final List<SavedStockTemplate> templates;
   final int? initialChildId;
 
   @override
@@ -1618,6 +1633,7 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
   final _symbolCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
   final _thesisCtrl = TextEditingController();
+  final _yieldCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
   final _currentPriceCtrl = TextEditingController();
@@ -1629,6 +1645,8 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
   late bool _withInitialPosition;
   int? _selectedChildId;
   bool _deductCash = false;
+  bool _showSuggestions = false;
+  String _activeQuery = '';
 
   @override
   void initState() {
@@ -1642,6 +1660,7 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
     _symbolCtrl.dispose();
     _nameCtrl.dispose();
     _thesisCtrl.dispose();
+    _yieldCtrl.dispose();
     _qtyCtrl.dispose();
     _costCtrl.dispose();
     _currentPriceCtrl.dispose();
@@ -1649,8 +1668,105 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
     super.dispose();
   }
 
+  List<SavedStockTemplate> get _matchedTemplates {
+    if (!_showSuggestions || widget.templates.isEmpty) return const [];
+    final q = _activeQuery.trim().toLowerCase();
+    if (q.isEmpty) return const [];
+    return widget.templates
+        .where((t) =>
+            t.symbol.toLowerCase().contains(q) ||
+            t.name.toLowerCase().contains(q))
+        .take(5)
+        .toList();
+  }
+
+  void _applyTemplate(SavedStockTemplate t) {
+    setState(() {
+      _assetType = t.assetType == 'STOCK' ? 'STOCK' : 'ETF';
+      _symbolCtrl.text = t.symbol;
+      _nameCtrl.text = t.name;
+      _market = t.market;
+      _currency = t.currency;
+      _thesisCtrl.text = t.thesisNote ?? '';
+      if (t.dividendYieldBps > 0) {
+        _yieldCtrl.text = (t.dividendYieldBps / 100.0).toStringAsFixed(2);
+      }
+      if (_currentPriceCtrl.text.trim().isEmpty &&
+          t.latestPriceScaled != null &&
+          t.latestPriceScaled! > 0) {
+        _currentPriceCtrl.text = MoneyMath.formatPrice(t.latestPriceScaled!);
+      }
+      _showSuggestions = false;
+      _activeQuery = '';
+    });
+  }
+
+  Widget _buildSuggestionBox(List<SavedStockTemplate> matches) {
+    if (matches.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE6DEC8)),
+        boxShadow: AppColors.softShadow,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < matches.length; i++) ...[
+            if (i > 0)
+              const Divider(height: 1, color: Color(0xFFF0E8DB)),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _applyTemplate(matches[i]),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: matches[i].assetType == 'ETF' ? AppColors.etfBg : AppColors.stockBg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        matches[i].symbol,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: matches[i].assetType == 'ETF' ? AppColors.etfIcon : AppColors.stockIcon,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        matches[i].name,
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.inkSlate),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      matches[i].latestPriceScaled != null && matches[i].latestPriceScaled! > 0
+                          ? '${matches[i].currency} ${MoneyMath.formatPrice(matches[i].latestPriceScaled!)}'
+                          : matches[i].market,
+                      style: const TextStyle(fontSize: 11, color: AppColors.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final matches = _matchedTemplates;
     return AlertDialog(
       backgroundColor: AppColors.creamCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
@@ -1660,6 +1776,34 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.templates.isNotEmpty) ...[
+              const Text(
+                '已保存标的快捷回填',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.inkMuted),
+              ),
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final t in widget.templates) ...[
+                      ActionChip(
+                        avatar: Icon(
+                          t.assetType == 'ETF' ? Icons.shopping_basket_rounded : Icons.park_rounded,
+                          size: 14,
+                          color: t.assetType == 'ETF' ? AppColors.etfIcon : AppColors.stockIcon,
+                        ),
+                        label: Text(t.displayLabel, style: const TextStyle(fontSize: 11.5)),
+                        backgroundColor: t.assetType == 'ETF' ? AppColors.etfBg : AppColors.stockBg,
+                        onPressed: () => _applyTemplate(t),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             SegmentedButton<String>(
               segments: const [
                 ButtonSegment(value: 'ETF', label: Text('ETF')),
@@ -1672,17 +1816,32 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
             TextField(
               controller: _symbolCtrl,
               textCapitalization: TextCapitalization.characters,
+              onChanged: (v) => setState(() {
+                _activeQuery = v;
+                _showSuggestions = v.trim().isNotEmpty;
+              }),
               decoration: const InputDecoration(labelText: '代码（如 510300 / AAPL / 00700）'),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: _nameCtrl,
+              onChanged: (v) => setState(() {
+                _activeQuery = v;
+                _showSuggestions = v.trim().isNotEmpty;
+              }),
               decoration: const InputDecoration(labelText: '名称（如 沪深300ETF / 苹果）'),
             ),
+            _buildSuggestionBox(matches),
             const SizedBox(height: 8),
             TextField(
               controller: _thesisCtrl,
               decoration: const InputDecoration(labelText: '一句话买入理由（给孩子看的）'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _yieldCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: '预计年股息率 %（可选，默认 0 无股息，如 4.5）'),
             ),
             const SizedBox(height: 8),
             Row(
@@ -1823,6 +1982,7 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
                 market: _market,
                 currency: _currency,
                 thesisNote: _thesisCtrl.text.trim(),
+                dividendYieldBps: MoneyMath.parseYieldBps(_yieldCtrl.text) ?? 0,
                 childId: (_withInitialPosition && qtyScaled != null && qtyScaled > 0 && costScaled != null)
                     ? _selectedChildId
                     : null,
@@ -1852,6 +2012,7 @@ class _TradeOrPriceResult {
     this.feeMinor = 0,
     this.deductCash = true,
     this.amountMinor,
+    this.dividendYieldBps,
   });
 
   final String mode;
@@ -1863,6 +2024,7 @@ class _TradeOrPriceResult {
   final int feeMinor;
   final bool deductCash;
   final int? amountMinor;
+  final int? dividendYieldBps;
 }
 
 class _TradeOrPriceDialog extends StatefulWidget {
@@ -1886,6 +2048,7 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
   final _currentPriceCtrl = TextEditingController();
   final _feeCtrl = TextEditingController(text: '0');
   final _amountCtrl = TextEditingController(text: '20');
+  final _yieldCtrl = TextEditingController();
 
   late int _selectedChildId;
   late int _selectedAssetId;
@@ -1897,6 +2060,11 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
     super.initState();
     _selectedChildId = widget.initialChildId;
     _selectedAssetId = widget.assets.first.id;
+    _syncYieldCtrl(widget.assets.first);
+  }
+
+  void _syncYieldCtrl(AssetInfo asset) {
+    _yieldCtrl.text = asset.dividendYieldBps > 0 ? (asset.dividendYieldBps / 100.0).toStringAsFixed(2) : '';
   }
 
   @override
@@ -1924,7 +2092,7 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
               segments: const [
                 ButtonSegment(value: 'BUY', label: Text('买入')),
                 ButtonSegment(value: 'DIVIDEND', label: Text('分红')),
-                ButtonSegment(value: 'PRICE', label: Text('收盘价')),
+                ButtonSegment(value: 'PRICE', label: Text('估值/股息')),
               ],
               selected: {_mode},
               onSelectionChanged: (s) => setState(() => _mode = s.first),
@@ -1948,7 +2116,14 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
               items: widget.assets
                   .map((a) => DropdownMenuItem(value: a.id, child: Text(a.displayLabel)))
                   .toList(),
-              onChanged: (v) => setState(() => _selectedAssetId = v ?? _selectedAssetId),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _selectedAssetId = v;
+                  final found = widget.assets.where((a) => a.id == v).toList();
+                  if (found.isNotEmpty) _syncYieldCtrl(found.first);
+                });
+              },
             ),
             const SizedBox(height: 8),
             if (_mode == 'BUY') ...[
@@ -2006,7 +2181,13 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
               TextField(
                 controller: _priceCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(labelText: '最新收盘价（元）'),
+                decoration: const InputDecoration(labelText: '最新收盘价（可留空只改股息率）'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _yieldCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '预计年股息率 %（填 0 或留空为无股息）'),
               ),
             ],
           ],
@@ -2030,6 +2211,7 @@ class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
                 feeMinor: MoneyMath.parseMajorToMinor(_feeCtrl.text) ?? 0,
                 deductCash: _deductCash,
                 amountMinor: MoneyMath.parseMajorToMinor(_amountCtrl.text),
+                dividendYieldBps: _mode == 'PRICE' ? (MoneyMath.parseYieldBps(_yieldCtrl.text) ?? 0) : null,
               ),
             );
           },

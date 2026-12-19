@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS assets (
     price_scale INTEGER NOT NULL DEFAULT 10000 CHECK (price_scale > 0),
     qty_scale   INTEGER NOT NULL DEFAULT 1000000 CHECK (qty_scale > 0),
     thesis_note TEXT,
+    dividend_yield_bps INTEGER NOT NULL DEFAULT 0 CHECK (dividend_yield_bps >= 0),
     is_active   INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE (market, symbol)

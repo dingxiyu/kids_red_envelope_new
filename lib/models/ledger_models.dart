@@ -40,6 +40,21 @@ class MoneyMath {
     return (v * fxScale).round();
   }
 
+  static int? parseYieldBps(String raw) {
+    final trimmed = raw.trim().replaceAll('%', '').replaceAll('％', '');
+    if (trimmed.isEmpty) return 0;
+    final v = double.tryParse(trimmed);
+    if (v == null || v < 0) return null;
+    return (v * 100).round();
+  }
+
+  static String formatYieldBps(int bps) => '${(bps / 100.0).toStringAsFixed(2)}%';
+
+  static int projectedDividendMinor({required int marketValueMinor, required int yieldBps}) {
+    if (marketValueMinor <= 0 || yieldBps <= 0) return 0;
+    return (marketValueMinor * yieldBps + 5000) ~/ 10000;
+  }
+
   static int convertMinorWithFx({required int minor, required int rateScaled}) {
     if (rateScaled == fxScale) return minor;
     return (minor * rateScaled / fxScale).round();
@@ -180,6 +195,7 @@ class AssetInfo {
     required this.market,
     required this.currency,
     this.thesisNote,
+    this.dividendYieldBps = 0,
   });
 
   final int id;
@@ -189,6 +205,7 @@ class AssetInfo {
   final String market;
   final String currency;
   final String? thesisNote;
+  final int dividendYieldBps;
 
   String get displayLabel => '$symbol · $name';
 
@@ -200,8 +217,98 @@ class AssetInfo {
         market: (map['market'] as String?) ?? 'CN_A',
         currency: map['currency'] as String,
         thesisNote: map['thesis_note'] as String?,
+        dividendYieldBps: (map['dividend_yield_bps'] as num?)?.toInt() ?? 0,
       );
 }
+
+
+/// 已保存的股票/ETF 模板（供新增标的时快捷回填与自动补全）
+class SavedStockTemplate {
+  const SavedStockTemplate({
+    required this.id,
+    required this.symbol,
+    required this.name,
+    required this.assetType,
+    required this.market,
+    required this.currency,
+    this.thesisNote,
+    this.latestPriceScaled,
+    this.dividendYieldBps = 0,
+  });
+
+  final int id;
+  final String symbol;
+  final String name;
+  final String assetType;
+  final String market;
+  final String currency;
+  final String? thesisNote;
+  final int? latestPriceScaled;
+  final int dividendYieldBps;
+
+  String get displayLabel => '$symbol · $name';
+
+  factory SavedStockTemplate.fromMap(Map<String, Object?> map) => SavedStockTemplate(
+        id: map['id'] as int,
+        symbol: map['symbol'] as String,
+        name: map['name'] as String,
+        assetType: map['asset_type'] as String,
+        market: (map['market'] as String?) ?? 'CN_A',
+        currency: (map['currency'] as String?) ?? 'CNY',
+        thesisNote: map['thesis_note'] as String?,
+        latestPriceScaled: (map['latest_price_scaled'] as num?)?.toInt(),
+        dividendYieldBps: (map['dividend_yield_bps'] as num?)?.toInt() ?? 0,
+      );
+}
+
+
+/// 内置常见股票/ETF 预设词库（39 只，清空演示数据后依然保留，供随时联想补全）
+const List<SavedStockTemplate> kDefaultStockTemplates = [
+  // A股 ETF（8 只）
+  SavedStockTemplate(id: -1, symbol: '510300', name: '沪深300ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '一次买下中国最会赚钱的 300 家大公司，陪它们慢慢长大'),
+  SavedStockTemplate(id: -2, symbol: '510500', name: '中证500ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '分散持有 500 家成长中的中型好公司'),
+  SavedStockTemplate(id: -3, symbol: '588000', name: '科创50ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '集结中国最爱钻研硬科技的 50 家先锋公司'),
+  SavedStockTemplate(id: -4, symbol: '159915', name: '创业板ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '打包新能源、医药与科技成长企业大篮子'),
+  SavedStockTemplate(id: -5, symbol: '510880', name: '红利ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '专门挑选每年爱给股东发“零花钱（分红）”的稳健公司'),
+  SavedStockTemplate(id: -6, symbol: '513100', name: '纳指ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '用人民币就能打包全球 100 家科技创新龙头'),
+  SavedStockTemplate(id: -7, symbol: '513500', name: '标普500ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '把鸡蛋放进全球 500 个大篮子里，稳稳滚雪球'),
+  SavedStockTemplate(id: -8, symbol: '518880', name: '黄金ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '像给小金库备一点闪闪发亮的黄金压箱底'),
+  // A股 常见股票（6 只）
+  SavedStockTemplate(id: -9, symbol: '600519', name: '贵州茅台', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '过年团聚大家都会想起的老字号，品牌护城河很深'),
+  SavedStockTemplate(id: -10, symbol: '600036', name: '招商银行', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '服务贴心、口碑很好的零售银行'),
+  SavedStockTemplate(id: -11, symbol: '601318', name: '中国平安', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '帮大家遮风挡雨的综合保险和金融大管家'),
+  SavedStockTemplate(id: -12, symbol: '000333', name: '美的集团', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '家里空调、冰箱和电饭煲里常见到的好品牌'),
+  SavedStockTemplate(id: -13, symbol: '300750', name: '宁德时代', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '给新能源汽车装上“大心脏”电池的全球龙头'),
+  SavedStockTemplate(id: -14, symbol: '002594', name: '比亚迪', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '大街上越来越多的新能源汽车都是它造的'),
+  // 港股（5 只）
+  SavedStockTemplate(id: -15, symbol: '00700', name: '腾讯控股', assetType: 'STOCK', market: 'HK', currency: 'HKD', thesisNote: '大家每天聊天、听歌和玩游戏都会用到的好生意'),
+  SavedStockTemplate(id: -16, symbol: '09988', name: '阿里巴巴', assetType: 'STOCK', market: 'HK', currency: 'HKD', thesisNote: '帮助千家万户网购和开店的超级大集市'),
+  SavedStockTemplate(id: -17, symbol: '03690', name: '美团', assetType: 'STOCK', market: 'HK', currency: 'HKD', thesisNote: '饿了点外卖、周末找好玩的地方都会用到'),
+  SavedStockTemplate(id: -18, symbol: '01810', name: '小米集团', assetType: 'STOCK', market: 'HK', currency: 'HKD', thesisNote: '做高性价比手机、智能家电和汽车的科技公司'),
+  SavedStockTemplate(id: -19, symbol: '02800', name: '盈富基金', assetType: 'ETF', market: 'HK', currency: 'HKD', thesisNote: '一键买下香港最有代表性的一篮子大公司'),
+  // 美股（6 只）
+  SavedStockTemplate(id: -20, symbol: 'VOO', name: '标普500ETF', assetType: 'ETF', market: 'US', currency: 'USD', thesisNote: '巴菲特爷爷最推荐普通家庭长期持有的大篮子'),
+  SavedStockTemplate(id: -21, symbol: 'QQQ', name: '纳指100ETF', assetType: 'ETF', market: 'US', currency: 'USD', thesisNote: '集合全球最爱创新的 100 家科技巨头'),
+  SavedStockTemplate(id: -22, symbol: 'AAPL', name: '苹果', assetType: 'STOCK', market: 'US', currency: 'USD', thesisNote: '很多人每天都离不开的手机、平板和电脑公司'),
+  SavedStockTemplate(id: -23, symbol: 'MSFT', name: '微软', assetType: 'STOCK', market: 'US', currency: 'USD', thesisNote: '爸爸妈妈上班写文档、做表格和用云服务离不开的公司'),
+  SavedStockTemplate(id: -24, symbol: 'NVDA', name: '英伟达', assetType: 'STOCK', market: 'US', currency: 'USD', thesisNote: '为全世界人工智能和游戏提供“超级大脑”芯片'),
+  SavedStockTemplate(id: -25, symbol: 'GOOGL', name: '谷歌', assetType: 'STOCK', market: 'US', currency: 'USD', thesisNote: '遇到不懂的问题大家常去搜一搜的科技公司'),
+  // A股 高股息与红利 ETF（14 只）
+  SavedStockTemplate(id: -26, symbol: '600900', name: '长江电力', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '水电站靠长江发电收电费，常年稳稳分红'),
+  SavedStockTemplate(id: -27, symbol: '601088', name: '中国神华', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '煤电一体能源巨头，账上现金多、分红大方'),
+  SavedStockTemplate(id: -28, symbol: '601398', name: '工商银行', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '大家耳熟能详的大银行，长期分红稳定'),
+  SavedStockTemplate(id: -29, symbol: '601939', name: '建设银行', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '国家重点建设常见的大银行，分红稳健'),
+  SavedStockTemplate(id: -30, symbol: '601288', name: '农业银行', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '网点遍布城乡的大银行，分红连续稳定'),
+  SavedStockTemplate(id: -31, symbol: '601988', name: '中国银行', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '历史悠久的大银行，海外业务广、分红稳'),
+  SavedStockTemplate(id: -32, symbol: '600941', name: '中国移动', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '大家打电话和上网都交话费，现金流很稳'),
+  SavedStockTemplate(id: -33, symbol: '601728', name: '中国电信', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '宽带和手机网络老字号，分红稳步增长'),
+  SavedStockTemplate(id: -34, symbol: '601857', name: '中国石油', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '油气能源供应大管家，盈利高时分红多'),
+  SavedStockTemplate(id: -35, symbol: '600028', name: '中国石化', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '全国加油站和能源化工龙头，重视分红'),
+  SavedStockTemplate(id: -36, symbol: '000651', name: '格力电器', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '空调家电老字号，常年高比例现金分红'),
+  SavedStockTemplate(id: -37, symbol: '600377', name: '宁沪高速', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '连接大城市的高速路，每天稳稳收过路费'),
+  SavedStockTemplate(id: -38, symbol: '601006', name: '大秦铁路', assetType: 'STOCK', market: 'CN_A', currency: 'CNY', thesisNote: '运煤主干铁路，生意简单、分红稳定'),
+  SavedStockTemplate(id: -39, symbol: '512890', name: '红利低波ETF', assetType: 'ETF', market: 'CN_A', currency: 'CNY', thesisNote: '一篮子高股息又相对稳当的公司，省心收租'),
+];
 
 class SourceTag {
   const SourceTag({
@@ -303,6 +410,7 @@ class HoldingSnapshot {
     this.thesisNote,
     this.firstBuyDate,
     this.fxRateScaled = MoneyMath.fxScale,
+    this.dividendYieldBps = 0,
   });
 
   final int assetId;
@@ -320,6 +428,10 @@ class HoldingSnapshot {
   final String? thesisNote;
   final String? firstBuyDate;
   final int fxRateScaled;
+  final int dividendYieldBps;
+
+  int get projectedAnnualDividendMinor =>
+      MoneyMath.projectedDividendMinor(marketValueMinor: marketValueMinor, yieldBps: dividendYieldBps);
 
   String get displayLabel => '$symbol · $name';
   int get unrealizedPnlMinor => marketValueMinor - costMinor;
@@ -551,6 +663,8 @@ class ChildOverview {
   int get totalAssetsMinor => cashMinor + stockMinor + etfMinor;
   int get netAssetsMinor => totalAssetsMinor - liabilitiesMinor;
   List<LiabilityItem> get activeLiabilities => liabilities.where((l) => !l.isPaidOff).toList();
+  int get projectedAnnualDividendMinor => holdings.fold<int>(0, (s, h) => s + h.projectedAnnualDividendMinor);
+  int get projectedMonthlyDividendMinor => projectedAnnualDividendMinor <= 0 ? 0 : (projectedAnnualDividendMinor + 6) ~/ 12;
 }
 
 class FamilyOverview {

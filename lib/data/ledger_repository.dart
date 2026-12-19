@@ -187,7 +187,13 @@ class LedgerRepository {
         }
 
         for (final row in rows) {
-          await txn.insert(table, row);
+          if (table == 'assets' && !row.containsKey('dividend_yield_bps')) {
+            final patched = Map<String, Object?>.from(row);
+            patched['dividend_yield_bps'] = 0;
+            await txn.insert(table, patched);
+          } else {
+            await txn.insert(table, row);
+          }
         }
       }
 
@@ -520,6 +526,7 @@ class LedgerRepository {
     required String market,
     required String currency,
     String? thesisNote,
+    int dividendYieldBps = 0,
     int? childId,
     int? accountId,
     int? qtyScaled,
@@ -546,8 +553,12 @@ class LedgerRepository {
       final int assetId;
       if (existing.isNotEmpty) {
         assetId = existing.first['id'] as int;
-        if (cleanThesis != null) {
-          await txn.update('assets', {'thesis_note': cleanThesis}, where: 'id = ?', whereArgs: [assetId]);
+        final updates = <String, Object?>{};
+        if (normName.isNotEmpty) updates['name'] = normName;
+        if (cleanThesis != null) updates['thesis_note'] = cleanThesis;
+        if (dividendYieldBps >= 0) updates['dividend_yield_bps'] = dividendYieldBps;
+        if (updates.isNotEmpty) {
+          await txn.update('assets', updates, where: 'id = ?', whereArgs: [assetId]);
         }
       } else {
         assetId = await txn.insert('assets', {
@@ -559,6 +570,7 @@ class LedgerRepository {
           'price_scale': MoneyMath.priceScale,
           'qty_scale': MoneyMath.qtyScale,
           'thesis_note': cleanThesis,
+          'dividend_yield_bps': dividendYieldBps < 0 ? 0 : dividendYieldBps,
           'is_active': 1,
         });
       }
@@ -648,6 +660,60 @@ class LedgerRepository {
       orderBy: 'asset_type DESC, symbol ASC',
     );
     return rows.map(AssetInfo.fromMap).toList();
+  }
+
+
+  /// 获取所有已保存的非现金股票/ETF 标的模板（含最新收盘价），用于自动补全与快捷回填
+  Future<List<SavedStockTemplate>> getSavedStockTemplates() async {
+    final db = await _appDb.database;
+    final rows = await db.rawQuery('''
+      WITH latest_price AS (
+        SELECT ap.asset_id, ap.price_scaled
+        FROM asset_prices ap
+        WHERE ap.id = (
+          SELECT id FROM asset_prices p2
+          WHERE p2.asset_id = ap.asset_id
+          ORDER BY p2.price_date DESC, p2.id DESC LIMIT 1
+        )
+      )
+      SELECT a.id, a.symbol, a.name, a.asset_type, a.market, a.currency,
+             a.thesis_note, a.dividend_yield_bps, lp.price_scaled AS latest_price_scaled
+      FROM assets a
+      LEFT JOIN latest_price lp ON lp.asset_id = a.id
+      WHERE a.asset_type != 'CASH' AND a.is_active = 1
+      ORDER BY a.id DESC
+    ''');
+    final dbTemplates = rows.map(SavedStockTemplate.fromMap).toList();
+    final seen = <String>{};
+    final merged = <SavedStockTemplate>[];
+
+    // 数据库中用户已保存/修改过的标的优先（含最新收盘价与自定义买入理由）
+    for (final t in dbTemplates) {
+      final key = '${t.market.toUpperCase()}|${t.symbol.toUpperCase()}';
+      if (seen.add(key)) merged.add(t);
+    }
+    // 追加内置常见股票/ETF 预设词库（清空演示数据后依然保留，无虚假持仓）
+    for (final p in kDefaultStockTemplates) {
+      final key = '${p.market.toUpperCase()}|${p.symbol.toUpperCase()}';
+      if (seen.add(key)) merged.add(p);
+    }
+    return merged;
+  }
+
+
+  /// 更新指定标的的预计年股息率（基点 bps，0 表示无股息，450 表示 4.50%）
+  Future<void> updateAssetDividendYield({
+    required int assetId,
+    required int dividendYieldBps,
+  }) async {
+    final db = await _appDb.database;
+    final safeBps = dividendYieldBps < 0 ? 0 : dividendYieldBps;
+    await db.update(
+      'assets',
+      {'dividend_yield_bps': safeBps},
+      where: 'id = ?',
+      whereArgs: [assetId],
+    );
   }
 
   Future<List<SourceTag>> listSources() async {
@@ -1022,7 +1088,7 @@ class LedgerRepository {
         GROUP BY asset_id
       )
       SELECT ast.id AS asset_id, ast.symbol, ast.name, ast.asset_type, ast.market, ast.currency,
-             ast.thesis_note,
+             ast.thesis_note, ast.dividend_yield_bps,
              MIN(CASE WHEN td.trade_action = 'BUY' THEN t.tx_date ELSE NULL END) AS first_buy_date,
              SUM(td.qty_scaled) AS net_qty_scaled,
              SUM(CASE WHEN td.trade_action = 'BUY'
@@ -1076,6 +1142,7 @@ class LedgerRepository {
         thesisNote: row['thesis_note'] as String?,
         firstBuyDate: row['first_buy_date'] as String?,
         fxRateScaled: rate,
+        dividendYieldBps: (row['dividend_yield_bps'] as num?)?.toInt() ?? 0,
       );
     }).toList();
 
