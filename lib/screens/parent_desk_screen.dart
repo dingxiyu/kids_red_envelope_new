@@ -43,6 +43,10 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   @override
   void didUpdateWidget(covariant ParentDeskScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final validIds = widget.familyOverview.childrenOverviews.map((e) => e.child.id).toSet();
+    if (_filterChildId != null && !validIds.contains(_filterChildId)) {
+      _filterChildId = null;
+    }
     _loadLists();
   }
 
@@ -59,42 +63,59 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
 
   Future<void> _review(LedgerTxItem tx, bool approve) async {
     await widget.repository.reviewTransaction(txId: tx.id, approve: approve, operatorName: '家长');
+    if (!mounted) return;
     await widget.onChanged();
+    if (!mounted) return;
     await _loadLists();
   }
 
   Future<void> _reverse(LedgerTxItem tx) async {
-    final ctrl = TextEditingController(text: '录入有误，冲正留痕');
     final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.creamCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Text('冲正 [${tx.childName}] #${tx.id}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('已确认流水禁止硬删除，将插入一条反向冲正单并保留原始留痕。'),
-            const SizedBox(height: 10),
-            TextField(controller: ctrl, decoration: const InputDecoration(hintText: '填写冲正原因')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('确认冲正'),
-          ),
-        ],
+      builder: (_) => _ReverseTxDialog(tx: tx),
+    );
+    if (reason == null || !mounted) return;
+
+    await widget.repository.reverseTransaction(originalTxId: tx.id, reason: reason, operatorName: '家长');
+    if (!mounted) return;
+    await widget.onChanged();
+    if (!mounted) return;
+    await _loadLists();
+  }
+
+  Future<void> _confirmDeleteChild() async {
+    final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    if (children.isEmpty) return;
+
+    final targetId = await showDialog<int>(
+      context: context,
+      builder: (_) => _DeleteChildDialog(
+        children: children,
+        initialChildId: _filterChildId ?? children.first.id,
       ),
     );
-    ctrl.dispose();
-    if (reason == null) return;
-    await widget.repository.reverseTransaction(originalTxId: tx.id, reason: reason, operatorName: '家长');
-    await widget.onChanged();
-    await _loadLists();
+    if (targetId == null || !mounted) return;
+
+    final deletedName = children.firstWhere((c) => c.id == targetId, orElse: () => children.first).name;
+    try {
+      await widget.repository.deleteChild(targetId);
+      if (!mounted) return;
+      if (_filterChildId == targetId) {
+        setState(() => _filterChildId = null);
+      }
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已删除孩子「$deletedName」')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('删除孩子失败：$e')),
+      );
+    }
   }
 
   Future<void> _exportBackup() async {
@@ -154,7 +175,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
 
       final confirmed = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (dialogContext) => AlertDialog(
           backgroundColor: AppColors.creamCard,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: const Text('确认覆盖恢复备份？'),
@@ -169,21 +190,22 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
             style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('取消')),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('确认恢复'),
             ),
           ],
         ),
       );
-      if (confirmed != true) return;
+      if (confirmed != true || !mounted) return;
 
       await widget.repository.importBackupJson(rawJson);
       if (!mounted) return;
       setState(() => _filterChildId = null);
       await widget.onChanged();
+      if (!mounted) return;
       await _loadLists();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -204,7 +226,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   Future<void> _confirmClearDemoData() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.creamCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('清空演示数据？'),
@@ -213,125 +235,71 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('取消')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC52824)),
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('确认清空'),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    await widget.repository.clearDemoData();
-    if (!mounted) return;
-    setState(() => _filterChildId = null);
-    await widget.onChanged();
-    await _loadLists();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已清空演示数据，可点击「添加孩子」开始真实记账')),
-    );
+    if (ok != true || !mounted) return;
+
+    try {
+      await widget.repository.clearDemoData();
+      if (!mounted) return;
+      setState(() => _filterChildId = null);
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已清空演示数据，可点击「添加孩子」开始真实记账')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('清空演示数据失败：$e')),
+      );
+    }
   }
 
   Future<void> _showAddAssetDialog() async {
-    final symbolCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    var assetType = 'ETF';
-    var market = 'CN_A';
-    var currency = 'CNY';
-
-    final ok = await showDialog<bool>(
+    final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    final result = await showDialog<_AddAssetResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppColors.creamCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: const Text('新增股票 / ETF 标的'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'ETF', label: Text('ETF')),
-                    ButtonSegment(value: 'STOCK', label: Text('股票')),
-                  ],
-                  selected: {assetType},
-                  onSelectionChanged: (s) => setLocal(() => assetType = s.first),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: symbolCtrl,
-                  textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(labelText: '代码（如 510300 / AAPL / 00700）'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: '名称（如 沪深300ETF / 苹果）'),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: market,
-                  decoration: const InputDecoration(labelText: '市场'),
-                  items: const [
-                    DropdownMenuItem(value: 'CN_A', child: Text('CN_A（A股）')),
-                    DropdownMenuItem(value: 'HK', child: Text('HK（港股）')),
-                    DropdownMenuItem(value: 'US', child: Text('US（美股）')),
-                  ],
-                  onChanged: (v) {
-                    setLocal(() {
-                      market = v ?? 'CN_A';
-                      if (market == 'CN_A') currency = 'CNY';
-                      if (market == 'HK') currency = 'HKD';
-                      if (market == 'US') currency = 'USD';
-                    });
-                  },
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  value: currency,
-                  decoration: const InputDecoration(labelText: '币种'),
-                  items: const [
-                    DropdownMenuItem(value: 'CNY', child: Text('CNY（人民币）')),
-                    DropdownMenuItem(value: 'HKD', child: Text('HKD（港币）')),
-                    DropdownMenuItem(value: 'USD', child: Text('USD（美元）')),
-                  ],
-                  onChanged: (v) => setLocal(() => currency = v ?? currency),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存标的'),
-            ),
-          ],
-        ),
+      builder: (_) => _AddAssetDialog(
+        children: children,
+        initialChildId: children.isNotEmpty ? (_filterChildId ?? children.first.id) : null,
       ),
     );
+    if (result == null || !mounted) return;
 
-    if (ok == true && symbolCtrl.text.trim().isNotEmpty && nameCtrl.text.trim().isNotEmpty) {
-      await widget.repository.addAsset(
-        symbol: symbolCtrl.text.trim(),
-        name: nameCtrl.text.trim(),
-        assetType: assetType,
-        market: market,
-        currency: currency,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已添加标的：${symbolCtrl.text.trim().toUpperCase()} · ${nameCtrl.text.trim()}')),
-        );
-      }
-    }
-    symbolCtrl.dispose();
-    nameCtrl.dispose();
+    await widget.repository.addAssetWithOptionalPosition(
+      symbol: result.symbol,
+      name: result.name,
+      assetType: result.assetType,
+      market: result.market,
+      currency: result.currency,
+      childId: result.childId,
+      qtyScaled: result.qtyScaled,
+      costPriceScaled: result.costPriceScaled,
+      currentPriceScaled: result.currentPriceScaled,
+      feeMinor: result.feeMinor,
+      deductCash: result.deductCash,
+    );
+    if (!mounted) return;
+    await widget.onChanged();
+    if (!mounted) return;
+    await _loadLists();
+    if (!mounted) return;
+    final posText = (result.childId != null && result.qtyScaled != null && result.qtyScaled! > 0)
+        ? (result.deductCash ? '（已记录持仓并扣减现金）' : '（已记录期初/赠与持仓，未扣现金）')
+        : '';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已添加标的：${result.symbol} · ${result.name}$posText')),
+    );
   }
 
   Future<void> _showTradeOrPriceDialog() async {
@@ -347,119 +315,62 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
       return;
     }
 
-    var selectedChildId = _filterChildId ?? children.first.id;
-    var selectedAssetId = assets.first.id;
-    var mode = 'BUY';
-    final qtyCtrl = TextEditingController(text: '100');
-    final priceCtrl = TextEditingController(text: '4.10');
-    final amountCtrl = TextEditingController(text: '20');
-
-    final ok = await showDialog<bool>(
+    final result = await showDialog<_TradeOrPriceResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppColors.creamCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          title: const Text('家长代管记录'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'BUY', label: Text('买入')),
-                    ButtonSegment(value: 'DIVIDEND', label: Text('分红')),
-                    ButtonSegment(value: 'PRICE', label: Text('收盘价')),
-                  ],
-                  selected: {mode},
-                  onSelectionChanged: (s) => setLocal(() => mode = s.first),
-                ),
-                const SizedBox(height: 10),
-                if (mode != 'PRICE')
-                  DropdownButtonFormField<int>(
-                    value: selectedChildId,
-                    decoration: const InputDecoration(labelText: '归属孩子'),
-                    items: children.map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}'))).toList(),
-                    onChanged: (v) => setLocal(() => selectedChildId = v ?? selectedChildId),
-                  ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<int>(
-                  value: selectedAssetId,
-                  decoration: const InputDecoration(labelText: '标的（代码 · 名称）'),
-                  items: assets.map((a) => DropdownMenuItem(value: a.id, child: Text(a.displayLabel))).toList(),
-                  onChanged: (v) => setLocal(() => selectedAssetId = v ?? selectedAssetId),
-                ),
-                const SizedBox(height: 8),
-                if (mode == 'BUY') ...[
-                  TextField(controller: qtyCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: '成交份数')),
-                  const SizedBox(height: 8),
-                  TextField(controller: priceCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: '成交单价（元）')),
-                ] else if (mode == 'DIVIDEND') ...[
-                  TextField(controller: amountCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: '分红金额（元）')),
-                ] else ...[
-                  TextField(controller: priceCtrl, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: '最新收盘价（元）')),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
+      builder: (_) => _TradeOrPriceDialog(
+        assets: assets,
+        children: children,
+        initialChildId: _filterChildId ?? children.first.id,
       ),
     );
+    if (result == null || !mounted) return;
 
-    if (ok == true) {
-      final asset = assets.firstWhere((a) => a.id == selectedAssetId);
-      if (mode == 'PRICE') {
-        final pScaled = MoneyMath.parsePriceScaled(priceCtrl.text);
-        if (pScaled != null) {
-          await widget.repository.upsertAssetPrice(assetId: selectedAssetId, priceScaled: pScaled, currency: asset.currency);
+    final asset = assets.firstWhere((a) => a.id == result.assetId);
+    if (result.mode == 'PRICE') {
+      if (result.priceScaled != null) {
+        await widget.repository.upsertAssetPrice(
+          assetId: result.assetId,
+          priceScaled: result.priceScaled!,
+          currency: asset.currency,
+        );
+      }
+    } else {
+      final accounts = await widget.repository.listAccounts(result.childId);
+      if (!mounted) return;
+      final broker = accounts.firstWhere((a) => a.accountType == 'BROKERAGE', orElse: () => accounts.first);
+      if (result.mode == 'BUY') {
+        if (result.qtyScaled != null && result.priceScaled != null) {
+          await widget.repository.recordTrade(
+            childId: result.childId,
+            brokerageAccountId: broker.id,
+            assetId: result.assetId,
+            isBuy: true,
+            qtyScaled: result.qtyScaled!,
+            priceScaled: result.priceScaled!,
+            currentPriceScaled: result.currentPriceScaled,
+            feeMinor: result.feeMinor,
+            deductCash: result.deductCash,
+            currency: asset.currency,
+            note: asset.displayLabel,
+          );
         }
       } else {
-        final accounts = await widget.repository.listAccounts(selectedChildId);
-        final broker = accounts.firstWhere((a) => a.accountType == 'BROKERAGE', orElse: () => accounts.first);
-        if (mode == 'BUY') {
-          final qty = MoneyMath.parseQtyScaled(qtyCtrl.text);
-          final price = MoneyMath.parsePriceScaled(priceCtrl.text);
-          if (qty != null && price != null) {
-            await widget.repository.recordTrade(
-              childId: selectedChildId,
-              brokerageAccountId: broker.id,
-              assetId: selectedAssetId,
-              isBuy: true,
-              qtyScaled: qty,
-              priceScaled: price,
-              currency: asset.currency,
-              note: asset.displayLabel,
-            );
-          }
-        } else {
-          final div = MoneyMath.parseMajorToMinor(amountCtrl.text);
-          if (div != null && div > 0) {
-            await widget.repository.recordDividend(
-              childId: selectedChildId,
-              accountId: broker.id,
-              assetId: selectedAssetId,
-              amountMinor: div,
-              currency: asset.currency,
-              note: '${asset.displayLabel} 分红',
-            );
-          }
+        if (result.amountMinor != null && result.amountMinor! > 0) {
+          await widget.repository.recordDividend(
+            childId: result.childId,
+            accountId: broker.id,
+            assetId: result.assetId,
+            amountMinor: result.amountMinor!,
+            currency: asset.currency,
+            note: '${asset.displayLabel} 分红',
+          );
         }
       }
-      await widget.onChanged();
-      await _loadLists();
     }
-    qtyCtrl.dispose();
-    priceCtrl.dispose();
-    amountCtrl.dispose();
+    if (!mounted) return;
+    await widget.onChanged();
+    if (!mounted) return;
+    await _loadLists();
   }
 
   @override
@@ -545,36 +456,51 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
         ),
         const SizedBox(height: 12),
         if (fam.childrenOverviews.isNotEmpty) ...[
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                ChoiceChip(
-                  label: const Text('全部孩子'),
-                  selected: _filterChildId == null,
-                  selectedColor: AppColors.parentSlate,
-                  labelStyle: TextStyle(color: _filterChildId == null ? Colors.white : AppColors.inkSlate),
-                  onSelected: (_) {
-                    setState(() => _filterChildId = null);
-                    _loadLists();
-                  },
-                ),
-                const SizedBox(width: 8),
-                for (final ov in fam.childrenOverviews) ...[
-                  ChoiceChip(
-                    label: Text('${ov.child.avatarEmoji} ${ov.child.name}'),
-                    selected: _filterChildId == ov.child.id,
-                    selectedColor: AppColors.parentSlate,
-                    labelStyle: TextStyle(color: _filterChildId == ov.child.id ? Colors.white : AppColors.inkSlate),
-                    onSelected: (_) {
-                      setState(() => _filterChildId = ov.child.id);
-                      _loadLists();
-                    },
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('全部孩子'),
+                        selected: _filterChildId == null,
+                        selectedColor: AppColors.parentSlate,
+                        labelStyle: TextStyle(color: _filterChildId == null ? Colors.white : AppColors.inkSlate),
+                        onSelected: (_) {
+                          setState(() => _filterChildId = null);
+                          _loadLists();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                      for (final ov in fam.childrenOverviews) ...[
+                        ChoiceChip(
+                          label: Text('${ov.child.avatarEmoji} ${ov.child.name}'),
+                          selected: _filterChildId == ov.child.id,
+                          selectedColor: AppColors.parentSlate,
+                          labelStyle: TextStyle(color: _filterChildId == ov.child.id ? Colors.white : AppColors.inkSlate),
+                          onSelected: (_) {
+                            setState(() => _filterChildId = ov.child.id);
+                            _loadLists();
+                          },
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFC52824),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: _confirmDeleteChild,
+                icon: const Icon(Icons.person_remove_outlined, size: 17),
+                label: const Text('删除孩子'),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
         ],
@@ -701,6 +627,576 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 独立 StatefulWidget 管理冲正原因输入框，避免退场动画期间 Controller 被提前 dispose
+class _ReverseTxDialog extends StatefulWidget {
+  const _ReverseTxDialog({required this.tx});
+
+  final LedgerTxItem tx;
+
+  @override
+  State<_ReverseTxDialog> createState() => _ReverseTxDialogState();
+}
+
+class _ReverseTxDialogState extends State<_ReverseTxDialog> {
+  final _ctrl = TextEditingController(text: '录入有误，冲正留痕');
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text('冲正 [${widget.tx.childName}] #${widget.tx.id}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('已确认流水禁止硬删除，将插入一条反向冲正单并保留原始留痕。'),
+          const SizedBox(height: 10),
+          TextField(controller: _ctrl, decoration: const InputDecoration(hintText: '填写冲正原因')),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('确认冲正'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteChildDialog extends StatefulWidget {
+  const _DeleteChildDialog({
+    required this.children,
+    required this.initialChildId,
+  });
+
+  final List<ChildProfile> children;
+  final int initialChildId;
+
+  @override
+  State<_DeleteChildDialog> createState() => _DeleteChildDialogState();
+}
+
+class _DeleteChildDialogState extends State<_DeleteChildDialog> {
+  late int _targetId;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetId = widget.initialChildId;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = widget.children.firstWhere((c) => c.id == _targetId, orElse: () => widget.children.first);
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text('删除孩子「${target.name}」？'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.children.length > 1) ...[
+            DropdownButtonFormField<int>(
+              key: ValueKey('del_child_$_targetId'),
+              value: _targetId,
+              decoration: const InputDecoration(labelText: '选择要删除的孩子'),
+              items: widget.children
+                  .map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}')))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _targetId = v);
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
+          Text(
+            '此操作将永久删除「${target.avatarEmoji} ${target.name}」名下的全部账户、流水、持仓与心愿目标；其他孩子、亲友标签和公共股票/ETF 字典完全不受影响。\n\n操作不可恢复，删除后会自动重建防硬删双触发器继续保护其余账本。',
+            style: const TextStyle(fontSize: 13.5, height: 1.5, color: AppColors.inkSlate),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC52824)),
+          onPressed: () => Navigator.of(context).pop(_targetId),
+          child: const Text('确认删除'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddAssetResult {
+  const _AddAssetResult({
+    required this.symbol,
+    required this.name,
+    required this.assetType,
+    required this.market,
+    required this.currency,
+    this.childId,
+    this.qtyScaled,
+    this.costPriceScaled,
+    this.currentPriceScaled,
+    this.feeMinor = 0,
+    this.deductCash = false,
+  });
+
+  final String symbol;
+  final String name;
+  final String assetType;
+  final String market;
+  final String currency;
+  final int? childId;
+  final int? qtyScaled;
+  final int? costPriceScaled;
+  final int? currentPriceScaled;
+  final int feeMinor;
+  final bool deductCash;
+}
+
+class _AddAssetDialog extends StatefulWidget {
+  const _AddAssetDialog({
+    required this.children,
+    required this.initialChildId,
+  });
+
+  final List<ChildProfile> children;
+  final int? initialChildId;
+
+  @override
+  State<_AddAssetDialog> createState() => _AddAssetDialogState();
+}
+
+class _AddAssetDialogState extends State<_AddAssetDialog> {
+  final _symbolCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _qtyCtrl = TextEditingController();
+  final _costCtrl = TextEditingController();
+  final _currentPriceCtrl = TextEditingController();
+  final _feeCtrl = TextEditingController(text: '0');
+
+  String _assetType = 'ETF';
+  String _market = 'CN_A';
+  String _currency = 'CNY';
+  late bool _withInitialPosition;
+  int? _selectedChildId;
+  bool _deductCash = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _withInitialPosition = widget.children.isNotEmpty;
+    _selectedChildId = widget.initialChildId;
+  }
+
+  @override
+  void dispose() {
+    _symbolCtrl.dispose();
+    _nameCtrl.dispose();
+    _qtyCtrl.dispose();
+    _costCtrl.dispose();
+    _currentPriceCtrl.dispose();
+    _feeCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('新增股票 / ETF 标的'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'ETF', label: Text('ETF')),
+                ButtonSegment(value: 'STOCK', label: Text('股票')),
+              ],
+              selected: {_assetType},
+              onSelectionChanged: (s) => setState(() => _assetType = s.first),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _symbolCtrl,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: '代码（如 510300 / AAPL / 00700）'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(labelText: '名称（如 沪深300ETF / 苹果）'),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey('add_asset_market_$_market'),
+                    value: _market,
+                    decoration: const InputDecoration(labelText: '市场'),
+                    items: const [
+                      DropdownMenuItem(value: 'CN_A', child: Text('CN_A')),
+                      DropdownMenuItem(value: 'HK', child: Text('HK')),
+                      DropdownMenuItem(value: 'US', child: Text('US')),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _market = v ?? 'CN_A';
+                        if (_market == 'CN_A') _currency = 'CNY';
+                        if (_market == 'HK') _currency = 'HKD';
+                        if (_market == 'US') _currency = 'USD';
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey('add_asset_cur_$_currency'),
+                    value: _currency,
+                    decoration: const InputDecoration(labelText: '币种'),
+                    items: const [
+                      DropdownMenuItem(value: 'CNY', child: Text('CNY')),
+                      DropdownMenuItem(value: 'HKD', child: Text('HKD')),
+                      DropdownMenuItem(value: 'USD', child: Text('USD')),
+                    ],
+                    onChanged: (v) => setState(() => _currency = v ?? _currency),
+                  ),
+                ),
+              ],
+            ),
+            if (widget.children.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const DashedDivider(),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('同时录入初始持仓', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: const Text('支持填成本价、现价并选择是否扣减现金', style: TextStyle(fontSize: 11.5)),
+                value: _withInitialPosition,
+                activeColor: AppColors.parentSlate,
+                onChanged: (v) => setState(() => _withInitialPosition = v),
+              ),
+              if (_withInitialPosition) ...[
+                DropdownButtonFormField<int>(
+                  key: ValueKey('add_asset_child_$_selectedChildId'),
+                  value: _selectedChildId,
+                  decoration: const InputDecoration(labelText: '归属孩子'),
+                  items: widget.children
+                      .map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}')))
+                      .toList(),
+                  onChanged: (v) => setState(() => _selectedChildId = v ?? _selectedChildId),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _qtyCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: '持股 / 份数（如 100）'),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _costCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: '成本价（必填）'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _currentPriceCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        decoration: const InputDecoration(labelText: '现价（可空=成本）'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _feeCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: '手续费（可选，默认 0）'),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('从孩子的现金账户扣除', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    _deductCash
+                        ? '开启：记录负数 BUY 流水，真实扣减孩子现金余额'
+                        : '关闭：适用于期初已有持仓或长辈赠与，不扣减现金余额',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  value: _deductCash,
+                  activeColor: AppColors.coralStart,
+                  onChanged: (v) => setState(() => _deductCash = v),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final sym = _symbolCtrl.text.trim().toUpperCase();
+            final name = _nameCtrl.text.trim();
+            if (sym.isEmpty || name.isEmpty) {
+              Navigator.of(context).pop();
+              return;
+            }
+            final qtyScaled = _withInitialPosition ? MoneyMath.parseQtyScaled(_qtyCtrl.text) : null;
+            final costScaled = _withInitialPosition ? MoneyMath.parsePriceScaled(_costCtrl.text) : null;
+            final curScaled = _withInitialPosition && _currentPriceCtrl.text.trim().isNotEmpty
+                ? MoneyMath.parsePriceScaled(_currentPriceCtrl.text)
+                : null;
+            final feeMinor = _withInitialPosition ? (MoneyMath.parseMajorToMinor(_feeCtrl.text) ?? 0) : 0;
+
+            Navigator.of(context).pop(
+              _AddAssetResult(
+                symbol: sym,
+                name: name,
+                assetType: _assetType,
+                market: _market,
+                currency: _currency,
+                childId: (_withInitialPosition && qtyScaled != null && qtyScaled > 0 && costScaled != null)
+                    ? _selectedChildId
+                    : null,
+                qtyScaled: qtyScaled,
+                costPriceScaled: costScaled,
+                currentPriceScaled: curScaled,
+                feeMinor: feeMinor,
+                deductCash: _deductCash,
+              ),
+            );
+          },
+          child: const Text('保存标的'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TradeOrPriceResult {
+  const _TradeOrPriceResult({
+    required this.mode,
+    required this.childId,
+    required this.assetId,
+    this.qtyScaled,
+    this.priceScaled,
+    this.currentPriceScaled,
+    this.feeMinor = 0,
+    this.deductCash = true,
+    this.amountMinor,
+  });
+
+  final String mode;
+  final int childId;
+  final int assetId;
+  final int? qtyScaled;
+  final int? priceScaled;
+  final int? currentPriceScaled;
+  final int feeMinor;
+  final bool deductCash;
+  final int? amountMinor;
+}
+
+class _TradeOrPriceDialog extends StatefulWidget {
+  const _TradeOrPriceDialog({
+    required this.assets,
+    required this.children,
+    required this.initialChildId,
+  });
+
+  final List<AssetInfo> assets;
+  final List<ChildProfile> children;
+  final int initialChildId;
+
+  @override
+  State<_TradeOrPriceDialog> createState() => _TradeOrPriceDialogState();
+}
+
+class _TradeOrPriceDialogState extends State<_TradeOrPriceDialog> {
+  final _qtyCtrl = TextEditingController(text: '100');
+  final _priceCtrl = TextEditingController(text: '4.10');
+  final _currentPriceCtrl = TextEditingController();
+  final _feeCtrl = TextEditingController(text: '0');
+  final _amountCtrl = TextEditingController(text: '20');
+
+  late int _selectedChildId;
+  late int _selectedAssetId;
+  String _mode = 'BUY';
+  bool _deductCash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedChildId = widget.initialChildId;
+    _selectedAssetId = widget.assets.first.id;
+  }
+
+  @override
+  void dispose() {
+    _qtyCtrl.dispose();
+    _priceCtrl.dispose();
+    _currentPriceCtrl.dispose();
+    _feeCtrl.dispose();
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('家长代管记录'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'BUY', label: Text('买入')),
+                ButtonSegment(value: 'DIVIDEND', label: Text('分红')),
+                ButtonSegment(value: 'PRICE', label: Text('收盘价')),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (s) => setState(() => _mode = s.first),
+            ),
+            const SizedBox(height: 10),
+            if (_mode != 'PRICE')
+              DropdownButtonFormField<int>(
+                key: ValueKey('trade_child_$_selectedChildId'),
+                value: _selectedChildId,
+                decoration: const InputDecoration(labelText: '归属孩子'),
+                items: widget.children
+                    .map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}')))
+                    .toList(),
+                onChanged: (v) => setState(() => _selectedChildId = v ?? _selectedChildId),
+              ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<int>(
+              key: ValueKey('trade_asset_$_selectedAssetId'),
+              value: _selectedAssetId,
+              decoration: const InputDecoration(labelText: '标的（代码 · 名称）'),
+              items: widget.assets
+                  .map((a) => DropdownMenuItem(value: a.id, child: Text(a.displayLabel)))
+                  .toList(),
+              onChanged: (v) => setState(() => _selectedAssetId = v ?? _selectedAssetId),
+            ),
+            const SizedBox(height: 8),
+            if (_mode == 'BUY') ...[
+              TextField(
+                controller: _qtyCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '成交份数'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: '成本/成交价'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _currentPriceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: '现价（可选）'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _feeCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '手续费（默认 0）'),
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('从孩子的现金账户扣除', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _deductCash ? '开启：扣减孩子现金余额' : '关闭：期初/赠与持仓，不扣现金',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                value: _deductCash,
+                activeColor: AppColors.coralStart,
+                onChanged: (v) => setState(() => _deductCash = v),
+              ),
+            ] else if (_mode == 'DIVIDEND') ...[
+              TextField(
+                controller: _amountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '分红金额（元）'),
+              ),
+            ] else ...[
+              TextField(
+                controller: _priceCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(labelText: '最新收盘价（元）'),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            Navigator.of(context).pop(
+              _TradeOrPriceResult(
+                mode: _mode,
+                childId: _selectedChildId,
+                assetId: _selectedAssetId,
+                qtyScaled: MoneyMath.parseQtyScaled(_qtyCtrl.text),
+                priceScaled: MoneyMath.parsePriceScaled(_priceCtrl.text),
+                currentPriceScaled: _currentPriceCtrl.text.trim().isNotEmpty
+                    ? MoneyMath.parsePriceScaled(_currentPriceCtrl.text)
+                    : null,
+                feeMinor: MoneyMath.parseMajorToMinor(_feeCtrl.text) ?? 0,
+                deductCash: _deductCash,
+                amountMinor: MoneyMath.parseMajorToMinor(_amountCtrl.text),
+              ),
+            );
+          },
+          child: const Text('保存'),
         ),
       ],
     );

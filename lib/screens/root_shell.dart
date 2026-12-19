@@ -75,108 +75,21 @@ class _RootShellState extends State<RootShell> {
   }
 
   Future<void> _showAddChildDialog() async {
-    final nameCtrl = TextEditingController();
-    var avatarKey = 'panda';
-    var themeColor = '#5B8DEF';
-    var birthDate = DateTime(2023, 5, 1);
-
-    const avatars = [('bear', '🐻'), ('bunny', '🐰'), ('cat', '🐱'), ('fox', '🦊'), ('panda', '🐼'), ('star', '🌟')];
-    const colors = ['#FF8A4C', '#24A184', '#5B8DEF', '#E06C9F'];
-
-    final ok = await showDialog<bool>(
+    final result = await showDialog<_AddChildResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          final handover = DateTime(birthDate.year + 18, birthDate.month, birthDate.day);
-          return AlertDialog(
-            backgroundColor: AppColors.creamCard,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-            title: const Text('添加孩子账号'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(controller: nameCtrl, decoration: const InputDecoration(hintText: '孩子昵称，如：果果')),
-                  const SizedBox(height: 12),
-                  const Text('选择头像', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    children: avatars.map((a) {
-                      return ChoiceChip(
-                        label: Text(a.$2, style: const TextStyle(fontSize: 16)),
-                        selected: avatarKey == a.$1,
-                        selectedColor: AppColors.cashBg,
-                        onSelected: (_) => setLocal(() => avatarKey = a.$1),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('主题色', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 10,
-                    children: colors.map((hex) {
-                      final col = AppColors.parseHex(hex);
-                      final sel = themeColor == hex;
-                      return GestureDetector(
-                        onTap: () => setLocal(() => themeColor = hex),
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: col,
-                            shape: BoxShape.circle,
-                            border: sel ? Border.all(color: AppColors.inkSlate, width: 2.5) : null,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('出生日期：${birthDate.year}-${birthDate.month.toString().padLeft(2, '0')}-${birthDate.day.toString().padLeft(2, '0')}'),
-                    subtitle: Text('自动推导 18 岁交接日：${handover.year}-${handover.month.toString().padLeft(2, '0')}-${handover.day.toString().padLeft(2, '0')}'),
-                    trailing: const Icon(Icons.calendar_today_rounded, size: 18),
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: ctx,
-                        initialDate: birthDate,
-                        firstDate: DateTime(2008, 1, 1),
-                        lastDate: DateTime.now(),
-                      );
-                      if (picked != null) setLocal(() => birthDate = picked);
-                    },
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: AppColors.coralStart),
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('创建并建账户'),
-              ),
-            ],
-          );
-        },
-      ),
+      builder: (_) => const _AddChildDialog(),
     );
+    if (result == null || !mounted) return;
 
-    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
-      final newId = await _repo.addChild(
-        name: nameCtrl.text.trim(),
-        avatarKey: avatarKey,
-        themeColor: themeColor,
-        birthDate: birthDate,
-      );
-      _activeChildId = newId;
-      await _reload();
-    }
-    nameCtrl.dispose();
+    final newId = await _repo.addChild(
+      name: result.name,
+      avatarKey: result.avatarKey,
+      themeColor: result.themeColor,
+      birthDate: result.birthDate,
+    );
+    if (!mounted) return;
+    _activeChildId = newId;
+    await _reload();
   }
 
   Widget _buildEmptyState(String title, String subtitle) {
@@ -244,6 +157,7 @@ class _RootShellState extends State<RootShell> {
         _buildEmptyState('还没有投资花园', '添加孩子账号后，可在家长代管台录入名义持仓的股票或 ETF 代码与名称。'),
         _buildEmptyState('还没有心愿罐', '添加孩子账号后，可以和宝贝一起种下第一个储蓄心愿。'),
         ParentDeskScreen(
+          key: const ValueKey('parent_desk'),
           repository: _repo,
           familyOverview: fam,
           onChanged: _reload,
@@ -258,14 +172,24 @@ class _RootShellState extends State<RootShell> {
       );
       pages = [
         HomeScreen(
+          key: const ValueKey('home_tab'),
           children: children,
           overview: currentOv,
           onSelectChild: (id) => setState(() => _activeChildId = id),
           onAddChild: _showAddChildDialog,
         ),
-        GardenScreen(overview: currentOv),
-        WishesScreen(repository: _repo, overview: currentOv, onChanged: _reload),
+        GardenScreen(
+          key: const ValueKey('garden_tab'),
+          overview: currentOv,
+        ),
+        WishesScreen(
+          key: const ValueKey('wishes_tab'),
+          repository: _repo,
+          overview: currentOv,
+          onChanged: _reload,
+        ),
         ParentDeskScreen(
+          key: const ValueKey('parent_desk'),
           repository: _repo,
           familyOverview: fam,
           onChanged: _reload,
@@ -276,13 +200,168 @@ class _RootShellState extends State<RootShell> {
 
     return Scaffold(
       extendBody: true,
-      body: SafeArea(bottom: false, child: pages[_tabIndex]),
+      body: SafeArea(
+        bottom: false,
+        child: IndexedStack(
+          index: _tabIndex,
+          children: pages,
+        ),
+      ),
       bottomNavigationBar: _CustomBottomBar(
         currentIndex: _tabIndex,
         pendingCount: fam.totalPendingCount,
         onTap: (i) => setState(() => _tabIndex = i),
         onAddTap: _openRecordSheet,
       ),
+    );
+  }
+}
+
+class _AddChildResult {
+  const _AddChildResult({
+    required this.name,
+    required this.avatarKey,
+    required this.themeColor,
+    required this.birthDate,
+  });
+
+  final String name;
+  final String avatarKey;
+  final String themeColor;
+  final DateTime birthDate;
+}
+
+class _AddChildDialog extends StatefulWidget {
+  const _AddChildDialog();
+
+  @override
+  State<_AddChildDialog> createState() => _AddChildDialogState();
+}
+
+class _AddChildDialogState extends State<_AddChildDialog> {
+  final _nameCtrl = TextEditingController();
+  String _avatarKey = 'panda';
+  String _themeColor = '#5B8DEF';
+  DateTime _birthDate = DateTime(2023, 5, 1);
+
+  static const _avatars = [
+    ('bear', '🐻'),
+    ('bunny', '🐰'),
+    ('cat', '🐱'),
+    ('fox', '🦊'),
+    ('panda', '🐼'),
+    ('star', '🌟'),
+  ];
+  static const _colors = ['#FF8A4C', '#24A184', '#5B8DEF', '#E06C9F'];
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final handover = DateTime(_birthDate.year + 18, _birthDate.month, _birthDate.day);
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('添加孩子账号'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(hintText: '孩子昵称，如：果果'),
+            ),
+            const SizedBox(height: 12),
+            const Text('选择头像', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: _avatars.map((a) {
+                return ChoiceChip(
+                  label: Text(a.$2, style: const TextStyle(fontSize: 16)),
+                  selected: _avatarKey == a.$1,
+                  selectedColor: AppColors.cashBg,
+                  onSelected: (_) => setState(() => _avatarKey = a.$1),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            const Text('主题色', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 10,
+              children: _colors.map((hex) {
+                final col = AppColors.parseHex(hex);
+                final sel = _themeColor == hex;
+                return GestureDetector(
+                  onTap: () => setState(() => _themeColor = hex),
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: col,
+                      shape: BoxShape.circle,
+                      border: sel ? Border.all(color: AppColors.inkSlate, width: 2.5) : null,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                '出生日期：${_birthDate.year}-${_birthDate.month.toString().padLeft(2, '0')}-${_birthDate.day.toString().padLeft(2, '0')}',
+              ),
+              subtitle: Text(
+                '自动推导 18 岁交接日：${handover.year}-${handover.month.toString().padLeft(2, '0')}-${handover.day.toString().padLeft(2, '0')}',
+              ),
+              trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _birthDate,
+                  firstDate: DateTime(2008, 1, 1),
+                  lastDate: DateTime.now(),
+                );
+                if (picked != null && mounted) {
+                  setState(() => _birthDate = picked);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.coralStart),
+          onPressed: () {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) {
+              Navigator.of(context).pop();
+              return;
+            }
+            Navigator.of(context).pop(
+              _AddChildResult(
+                name: name,
+                avatarKey: _avatarKey,
+                themeColor: _themeColor,
+                birthDate: _birthDate,
+              ),
+            );
+          },
+          child: const Text('创建并建账户'),
+        ),
+      ],
     );
   }
 }

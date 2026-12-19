@@ -65,6 +65,9 @@ class _RecordSheetState extends State<RecordSheet> {
       return;
     }
     setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final onSaved = widget.onSaved;
     try {
       final note = _noteCtrl.text.trim().isEmpty
           ? (_txType == 'RED_ENVELOPE' ? _occasion : '零花心愿支出')
@@ -78,14 +81,20 @@ class _RecordSheetState extends State<RecordSheet> {
         stickerOrNote: note,
         requireParentApproval: true,
       );
-      await widget.onSaved();
       if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已提交到家长代管台「待确认事项」')),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      // 先关闭弹层，再在下一帧刷新外层并弹 SnackBar，避免退场动画与外层 setState 冲突
+      navigator.pop();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        onSaved();
+        messenger.showSnackBar(
+          const SnackBar(content: Text('已提交到家长代管台「待确认事项」')),
+        );
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        messenger.showSnackBar(SnackBar(content: Text('保存失败：$e')));
+      }
     }
   }
 
@@ -133,7 +142,6 @@ class _RecordSheetState extends State<RecordSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            // 大字金额输入卡
             SoftCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: TextField(
@@ -150,7 +158,6 @@ class _RecordSheetState extends State<RecordSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            // 归属孩子
             const Text('记在谁的账本', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.inkMuted)),
             const SizedBox(height: 6),
             Wrap(

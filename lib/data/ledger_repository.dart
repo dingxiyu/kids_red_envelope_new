@@ -25,7 +25,7 @@ class BackupPreview {
   int get goalCount => counts['goals'] ?? tables['goals']?.length ?? 0;
 }
 
-/// V2.2 多孩隔离账本仓库（支持清空演示数据、JSON 备份导出与事务安全导入恢复）
+/// V2.4 多孩隔离账本仓库（支持删除单孩、期初/赠与持仓不扣现金、清空演示数据、JSON 备份导出导入）
 class LedgerRepository {
   LedgerRepository(this._appDb);
   final AppDatabase _appDb;
@@ -154,21 +154,21 @@ class LedgerRepository {
     final db = await _appDb.database;
 
     await db.transaction((txn) async {
-      // 1. 移除防硬删双触发器
       await _dropProtectionTriggers(txn);
 
-      // 2. 按外键逆序清空 9 张表
       for (final table in _backupTableOrder.reversed) {
+        if (table == 'transactions') {
+          // 自引用外键 reversal_of_tx_id 为 ON DELETE RESTRICT：必须先删冲正单，再删普通流水
+          await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
+        }
         await txn.delete(table);
       }
 
-      // 3. 按外键正序原样插入，保留原始 id 与关联关系
       for (final table in _backupTableOrder) {
         var rows = preview.tables[table] ?? const [];
         if (rows.isEmpty) continue;
 
         if (table == 'transactions') {
-          // 自引用外键 reversal_of_tx_id：先插入非冲正流水，再插入冲正单，确保引用存在
           final normalRows = rows.where((r) => r['reversal_of_tx_id'] == null).toList();
           final reversalRows = rows.where((r) => r['reversal_of_tx_id'] != null).toList();
           rows = [...normalRows, ...reversalRows];
@@ -179,7 +179,6 @@ class LedgerRepository {
         }
       }
 
-      // 4. 重建防硬删与防篡改双触发器
       await _recreateProtectionTriggers(txn);
     });
 
@@ -220,6 +219,33 @@ class LedgerRepository {
     });
   }
 
+  /// 删除单个孩子及其名下全部账户、流水、持仓和心愿（不影响其他孩子、亲友标签与公共标的字典）
+  Future<void> deleteChild(int childId) async {
+    final db = await _appDb.database;
+    await db.transaction((txn) async {
+      await _dropProtectionTriggers(txn);
+
+      // 1. 删除该孩子的交易明细
+      await txn.execute(
+        'DELETE FROM trade_details WHERE tx_id IN (SELECT id FROM transactions WHERE child_id = ?);',
+        [childId],
+      );
+      // 2. 先删冲正单，再删普通流水，避免自引用外键 reversal_of_tx_id 拦截
+      await txn.delete(
+        'transactions',
+        where: 'child_id = ? AND reversal_of_tx_id IS NOT NULL',
+        whereArgs: [childId],
+      );
+      await txn.delete('transactions', where: 'child_id = ?', whereArgs: [childId]);
+      // 3. 删除心愿、账户和孩子档案
+      await txn.delete('goals', where: 'child_id = ?', whereArgs: [childId]);
+      await txn.delete('accounts', where: 'child_id = ?', whereArgs: [childId]);
+      await txn.delete('children', where: 'id = ?', whereArgs: [childId]);
+
+      await _recreateProtectionTriggers(txn);
+    });
+  }
+
   /// 清空全部演示数据，保留 CNY 现金字典与基础亲友标签，并在同事务内重建防硬删双触发器
   Future<void> clearDemoData() async {
     final db = await _appDb.database;
@@ -227,6 +253,8 @@ class LedgerRepository {
       await _dropProtectionTriggers(txn);
 
       await txn.delete('trade_details');
+      // 自引用外键 reversal_of_tx_id 为 ON DELETE RESTRICT：必须先删冲正单，再删普通流水
+      await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
       await txn.delete('transactions');
       await txn.delete('goals');
       await txn.delete('asset_prices');
@@ -265,6 +293,119 @@ class LedgerRepository {
       'price_scale': MoneyMath.priceScale,
       'qty_scale': MoneyMath.qtyScale,
       'is_active': 1,
+    });
+  }
+
+  /// 新增股票/ETF 标的，并可选在同事务内写入初始持仓、成本价、现价与“是否扣减孩子现金”开关
+  Future<int> addAssetWithOptionalPosition({
+    required String symbol,
+    required String name,
+    required String assetType,
+    required String market,
+    required String currency,
+    int? childId,
+    int? accountId,
+    int? qtyScaled,
+    int? costPriceScaled,
+    int? currentPriceScaled,
+    int feeMinor = 0,
+    bool deductCash = false,
+    String operatorName = '家长',
+  }) async {
+    final db = await _appDb.database;
+    final normSymbol = symbol.trim().toUpperCase();
+    final normName = name.trim();
+    final now = DateTime.now();
+    final today = _isoDate(now);
+
+    return db.transaction((txn) async {
+      final existing = await txn.query(
+        'assets',
+        where: 'market = ? AND symbol = ?',
+        whereArgs: [market, normSymbol],
+        limit: 1,
+      );
+      final int assetId;
+      if (existing.isNotEmpty) {
+        assetId = existing.first['id'] as int;
+      } else {
+        assetId = await txn.insert('assets', {
+          'symbol': normSymbol,
+          'name': normName,
+          'asset_type': assetType,
+          'market': market,
+          'currency': currency,
+          'price_scale': MoneyMath.priceScale,
+          'qty_scale': MoneyMath.qtyScale,
+          'is_active': 1,
+        });
+      }
+
+      if (childId != null && qtyScaled != null && qtyScaled > 0 && costPriceScaled != null && costPriceScaled >= 0) {
+        int resolvedAccountId;
+        if (accountId != null) {
+          resolvedAccountId = accountId;
+        } else {
+          final accRows = await txn.query(
+            'accounts',
+            where: 'child_id = ? AND is_archived = 0',
+            whereArgs: [childId],
+            orderBy: "CASE WHEN account_type = 'BROKERAGE' THEN 0 ELSE 1 END, id ASC",
+            limit: 1,
+          );
+          if (accRows.isEmpty) {
+            throw StateError('该孩子暂无可用账户');
+          }
+          resolvedAccountId = accRows.first['id'] as int;
+        }
+
+        final principal = MoneyMath.tradePrincipalMinor(qtyScaled: qtyScaled, priceScaled: costPriceScaled);
+        final cashDelta = deductCash ? -(principal + feeMinor) : 0;
+        final label = '$normSymbol · $normName';
+        final note = deductCash ? label : '$label 期初/赠与持仓（不扣现金）';
+
+        final txId = await txn.insert('transactions', {
+          'child_id': childId,
+          'account_id': resolvedAccountId,
+          'asset_id': assetId,
+          'tx_type': 'BUY',
+          'amount_minor': cashDelta,
+          'currency': currency,
+          'tx_date': today,
+          'approval_status': 'confirmed',
+          'confirmed_by': operatorName,
+          'confirmed_at': now.toIso8601String(),
+          'sticker_or_note': note,
+        });
+        await txn.insert('trade_details', {
+          'tx_id': txId,
+          'asset_id': assetId,
+          'trade_action': 'BUY',
+          'qty_scaled': qtyScaled.abs(),
+          'price_scaled': costPriceScaled,
+          'fee_minor': feeMinor,
+          'currency': currency,
+        });
+
+        final effectiveClose = (currentPriceScaled != null && currentPriceScaled > 0)
+            ? currentPriceScaled
+            : costPriceScaled;
+        await txn.rawInsert('''
+          INSERT INTO asset_prices (asset_id, price_scaled, currency, source, price_date)
+          VALUES (?, ?, ?, 'MANUAL', ?)
+          ON CONFLICT(asset_id, price_date, source)
+          DO UPDATE SET price_scaled = excluded.price_scaled, updated_at = datetime('now')
+        ''', [assetId, effectiveClose, currency, today]);
+      } else if (currentPriceScaled != null && currentPriceScaled > 0) {
+        await txn.rawInsert('''
+          INSERT INTO asset_prices (asset_id, price_scaled, currency, source, price_date)
+          VALUES (?, ?, ?, 'MANUAL', ?)
+          ON CONFLICT(asset_id, price_date, source)
+          DO UPDATE SET price_scaled = excluded.price_scaled, updated_at = datetime('now')
+        ''', [assetId, currentPriceScaled, currency, today]);
+      }
+
+      return assetId;
     });
   }
 
@@ -410,15 +551,25 @@ class LedgerRepository {
     required bool isBuy,
     required int qtyScaled,
     required int priceScaled,
+    int? currentPriceScaled,
     int feeMinor = 0,
+    bool deductCash = true,
     String currency = 'CNY',
     String operatorName = '家长',
     String? note,
   }) async {
     final db = await _appDb.database;
     final principal = MoneyMath.tradePrincipalMinor(qtyScaled: qtyScaled, priceScaled: priceScaled);
-    final cashDelta = isBuy ? -(principal + feeMinor) : (principal - feeMinor);
+    final cashDelta = deductCash
+        ? (isBuy ? -(principal + feeMinor) : (principal - feeMinor))
+        : 0;
     final now = DateTime.now();
+    final today = _isoDate(now);
+    final effectiveNote = deductCash
+        ? note
+        : ((note == null || note.trim().isEmpty)
+            ? '期初/赠与持仓（不扣现金）'
+            : '$note 期初/赠与持仓（不扣现金）');
 
     return db.transaction((txn) async {
       final txId = await txn.insert('transactions', {
@@ -428,11 +579,11 @@ class LedgerRepository {
         'tx_type': isBuy ? 'BUY' : 'SELL',
         'amount_minor': cashDelta,
         'currency': currency,
-        'tx_date': _isoDate(now),
+        'tx_date': today,
         'approval_status': 'confirmed',
         'confirmed_by': operatorName,
         'confirmed_at': now.toIso8601String(),
-        'sticker_or_note': note,
+        'sticker_or_note': effectiveNote,
       });
       await txn.insert('trade_details', {
         'tx_id': txId,
@@ -443,6 +594,14 @@ class LedgerRepository {
         'fee_minor': feeMinor,
         'currency': currency,
       });
+      if (currentPriceScaled != null && currentPriceScaled > 0) {
+        await txn.rawInsert('''
+          INSERT INTO asset_prices (asset_id, price_scaled, currency, source, price_date)
+          VALUES (?, ?, ?, 'MANUAL', ?)
+          ON CONFLICT(asset_id, price_date, source)
+          DO UPDATE SET price_scaled = excluded.price_scaled, updated_at = datetime('now')
+        ''', [assetId, currentPriceScaled, currency, today]);
+      }
       return txId;
     });
   }
