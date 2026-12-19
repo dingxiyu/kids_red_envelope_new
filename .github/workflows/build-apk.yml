@@ -1,0 +1,68 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Detect Flutter project directory
+        id: detect
+        run: |
+          if [ -f "pubspec.yaml" ] && [ -f "lib/main.dart" ]; then
+            echo "app_dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "kids_red_envelope_app/pubspec.yaml" ] && [ -f "kids_red_envelope_app/lib/main.dart" ]; then
+            echo "app_dir=kids_red_envelope_app" >> "$GITHUB_OUTPUT"
+          else
+            FOUND=$(find . -maxdepth 3 -name "main.dart" -path "*/lib/main.dart" | head -n 1)
+            if [ -z "$FOUND" ]; then
+              echo "::error::未找到 lib/main.dart，请确认已将源码目录推送到仓库"
+              exit 1
+            fi
+            DIR=$(dirname "$(dirname "$FOUND")")
+            echo "app_dir=$DIR" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate Android project scaffolding if missing
+        working-directory: ${{ steps.detect.outputs.app_dir }}
+        run: |
+          if [ ! -f android/settings.gradle ] && [ ! -f android/settings.gradle.kts ]; then
+            flutter create --platforms=android .
+            if [ -f android/app/src/main/AndroidManifest.xml ]; then
+              sed -i 's/android:label="[^"]*"/android:label="压岁钱小金库"/' android/app/src/main/AndroidManifest.xml
+            fi
+          fi
+
+      - name: Install dependencies
+        working-directory: ${{ steps.detect.outputs.app_dir }}
+        run: flutter pub get
+
+      - name: Build Debug APK
+        working-directory: ${{ steps.detect.outputs.app_dir }}
+        run: flutter build apk --debug
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kids-red-envelope-debug-apk
+          path: ${{ steps.detect.outputs.app_dir }}/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 30
