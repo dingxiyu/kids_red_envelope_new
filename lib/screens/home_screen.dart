@@ -21,15 +21,37 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final daysLeft = overview.child.daysUntilHandover();
     final hasDebt = overview.liabilitiesMinor > 0;
+    final totalPositive = overview.cashMinor + overview.stockMinor + overview.etfMinor;
+    final cashRatio = totalPositive > 0 ? overview.cashMinor / totalPositive : 0.0;
+    final stockRatio = totalPositive > 0 ? overview.stockMinor / totalPositive : 0.0;
+    final etfRatio = totalPositive > 0 ? overview.etfMinor / totalPositive : 0.0;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
       children: [
-        // 顶部圆润孩子切换胶囊 + 18 岁交接倒计时胶囊
+        // 顶部品牌小徽章 + 圆润孩子切换胶囊 + 18 岁交接倒计时胶囊
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(11),
+                  boxShadow: AppColors.softShadow,
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset(
+                  'assets/icon/app_icon.png',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: AppColors.coralStart,
+                    child: const Icon(Icons.savings_rounded, color: Colors.white, size: 18),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               for (final c in children) ...[
                 _ChildPill(
                   child: c,
@@ -45,13 +67,14 @@ class HomeScreen extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: AppColors.creamCard,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0x88FFFFFF)),
                     boxShadow: AppColors.softShadow,
                   ),
                   child: const Row(
                     children: [
                       Icon(Icons.add_rounded, size: 16, color: AppColors.inkSlate),
                       SizedBox(width: 2),
-                      Text('添加孩子', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppColors.inkSlate)),
+                      Text('添加孩子', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.inkSlate)),
                     ],
                   ),
                 ),
@@ -63,9 +86,10 @@ class HomeScreen extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: AppColors.cashBg,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0x99FFFFFF)),
                   ),
                   child: Text(
-                    '18岁倒计时 $daysLeft天',
+                    '🎂 18岁倒计时 $daysLeft天',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.cashIcon),
                   ),
                 ),
@@ -74,101 +98,118 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
-        // 暖橙→珊瑚红渐变主卡：清晰展示 净资产 = 资产 - 负债
+        // 暖橙→珊瑚红渐变主卡：多层柔和光晕装饰 + 玻璃感胶囊 + 净资产清晰层级
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(22),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             gradient: AppColors.kidsHeroGradient,
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: AppColors.fabShadow,
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: AppColors.heroShadow,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Stack(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '${overview.child.avatarEmoji} ${overview.child.name}的净资产',
-                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0x36FFFFFF),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      overview.totalGrowthMinor >= 0
-                          ? '长高了 ${MoneyMath.formatMinor(overview.totalGrowthMinor, signed: true)}'
-                          : '慢慢长大 ${MoneyMath.formatMinor(overview.totalGrowthMinor)}',
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
+              const Positioned(
+                top: -42,
+                right: -30,
+                child: GlowOrb(size: 160, color: Color(0x40FFFFFF)),
               ),
-              const SizedBox(height: 10),
-              Text(
-                MoneyMath.formatMinor(overview.netAssetsMinor),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.6,
+              const Positioned(
+                bottom: -54,
+                left: -26,
+                child: GlowOrb(size: 150, color: Color(0x2EFFD7A8)),
+              ),
+              const Positioned(
+                top: 28,
+                right: 76,
+                child: GlowOrb(size: 48, color: Color(0x28FFFFFF)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '${overview.child.avatarEmoji} ${overview.child.name}的净资产',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        _GlassCapsule(
+                          text: overview.totalGrowthMinor >= 0
+                              ? '✨ 长高了 ${MoneyMath.formatMinor(overview.totalGrowthMinor, signed: true)}'
+                              : '🌱 慢慢长大 ${MoneyMath.formatMinor(overview.totalGrowthMinor)}',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      MoneyMath.formatMinor(overview.netAssetsMinor),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 38,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.9,
+                        height: 1.05,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _GlassCapsule(
+                          text: '总资产 ${MoneyMath.formatMinor(overview.totalAssetsMinor)}',
+                          bg: const Color(0x28FFFFFF),
+                        ),
+                        _GlassCapsule(
+                          text: hasDebt
+                              ? '小借条 -${MoneyMath.formatMinor(overview.liabilitiesMinor)}'
+                              : '0 负债，真棒！',
+                          bg: hasDebt ? const Color(0x45FFF9F2) : const Color(0x32FFFFFF),
+                        ),
+                        _GlassCapsule(
+                          text: '⭐ ${overview.pointsBalance} 积分',
+                          bg: const Color(0x30FFFFFF),
+                        ),
+                        if (daysLeft != null)
+                          _GlassCapsule(
+                            text: '交接倒计时 $daysLeft天',
+                            bg: const Color(0x24FFFFFF),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      '净资产 = 资产 − 负债 · 交接日 ${overview.child.handoverDate ?? '未设置'}',
+                      style: const TextStyle(color: Color(0xE0FFFFFF), fontSize: 11.5, letterSpacing: 0.1),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0x2EFFFFFF),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '总资产 ${MoneyMath.formatMinor(overview.totalAssetsMinor)}',
-                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: hasDebt ? const Color(0x45FFF9F2) : const Color(0x2EFFFFFF),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      hasDebt
-                          ? '小借条 -${MoneyMath.formatMinor(overview.liabilitiesMinor)}'
-                          : '0 负债，真棒！',
-                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '净资产 = 资产 − 负债 · 交接日 ${overview.child.handoverDate ?? '未设置'}',
-                style: const TextStyle(color: Color(0xE0FFFFFF), fontSize: 11.5),
               ),
             ],
           ),
         ),
         const SizedBox(height: 14),
-        // 三口袋紧凑卡片
+        // 三口袋紧凑卡片：柔和渐变图标 + 占比百分比 + 底部细进度条
         Row(
           children: [
             Expanded(
               child: PocketCard(
                 icon: Icons.savings_rounded,
                 iconColor: AppColors.cashIcon,
+                iconGradient: AppColors.cashIconGradient,
                 bgColor: AppColors.cashBg,
                 label: '现金口袋',
                 amountText: MoneyMath.formatMinor(overview.cashMinor),
+                shareRatio: cashRatio,
               ),
             ),
             const SizedBox(width: 10),
@@ -176,9 +217,11 @@ class HomeScreen extends StatelessWidget {
               child: PocketCard(
                 icon: Icons.park_rounded,
                 iconColor: AppColors.stockIcon,
+                iconGradient: AppColors.stockIconGradient,
                 bgColor: AppColors.stockBg,
                 label: '股票小树',
                 amountText: MoneyMath.formatMinor(overview.stockMinor),
+                shareRatio: stockRatio,
               ),
             ),
             const SizedBox(width: 10),
@@ -186,17 +229,27 @@ class HomeScreen extends StatelessWidget {
               child: PocketCard(
                 icon: Icons.shopping_basket_rounded,
                 iconColor: AppColors.etfIcon,
+                iconGradient: AppColors.etfIconGradient,
                 bgColor: AppColors.etfBg,
                 label: 'ETF 果篮',
                 amountText: MoneyMath.formatMinor(overview.etfMinor),
+                shareRatio: etfRatio,
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        PointsStarCard(
+          pointsBalance: overview.pointsBalance,
+          pointsRateMinor: overview.pointsRateMinor,
+          recentPoints: overview.recentPoints,
+          maxItems: 3,
         ),
         if (overview.activeLiabilities.isNotEmpty) ...[
           const SizedBox(height: 12),
           SoftCard(
             color: AppColors.pendingBg,
+            borderColor: AppColors.pendingBorder,
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,8 +285,8 @@ class HomeScreen extends StatelessWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  GrowthProgressBar(progress: l.progress, height: 6),
+                  const SizedBox(height: 5),
+                  GrowthProgressBar(progress: l.progress, height: 7),
                   const SizedBox(height: 6),
                 ],
               ],
@@ -243,13 +296,14 @@ class HomeScreen extends StatelessWidget {
         const SizedBox(height: 16),
         // 最近流水
         SoftCard(
+          radius: 22,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('最近账本故事', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  const Text('最近账本故事', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                   StatusBadge(
                     text: overview.pendingCount > 0 ? '待确认 ${overview.pendingCount}' : '全部已确认',
                     bg: overview.pendingCount > 0 ? AppColors.pendingBg : AppColors.goalBg,
@@ -282,6 +336,32 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+class _GlassCapsule extends StatelessWidget {
+  const _GlassCapsule({
+    required this.text,
+    this.bg = const Color(0x36FFFFFF),
+  });
+
+  final String text;
+  final Color bg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: const Color(0x45FFFFFF), width: 0.8),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+}
+
 class _ChildPill extends StatelessWidget {
   const _ChildPill({required this.child, required this.selected, required this.onTap});
 
@@ -294,11 +374,16 @@ class _ChildPill extends StatelessWidget {
     final accent = AppColors.parseHex(child.themeColor);
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
         decoration: BoxDecoration(
           color: selected ? accent : AppColors.creamCard,
           borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? const Color(0x50FFFFFF) : const Color(0x88FFFFFF),
+            width: 1,
+          ),
           boxShadow: AppColors.softShadow,
         ),
         child: Row(

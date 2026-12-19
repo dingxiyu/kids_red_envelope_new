@@ -235,6 +235,104 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     }
   }
 
+  Future<void> _showPointsRateDialog() async {
+    final newRateMinor = await showDialog<int>(
+      context: context,
+      builder: (_) => _PointsRateDialog(currentRateMinor: widget.familyOverview.pointsRateMinor),
+    );
+    if (newRateMinor == null || !mounted) return;
+    try {
+      await widget.repository.setPointsRateMinor(newRateMinor);
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已更新兑换比例：1 积分 = ${MoneyMath.formatMinor(newRateMinor)}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('设置比例失败：$e')));
+    }
+  }
+
+  Future<void> _showAddPointsDialog() async {
+    final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    if (children.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    final res = await showDialog<_AddPointsResult>(
+      context: context,
+      builder: (_) => _AddPointsDialog(
+        children: children,
+        initialChildId: _filterChildId ?? children.first.id,
+      ),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.addRewardPoints(
+        childId: res.childId,
+        points: res.points,
+        category: res.category,
+        note: res.note,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已发放 +${res.points} 积分（${PointsLedgerItem.categoryLabelOf(res.category)}）')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('发放积分失败：$e')));
+    }
+  }
+
+  Future<void> _showRedeemPointsDialog() async {
+    final overviews = widget.familyOverview.childrenOverviews;
+    if (overviews.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    final accountsByChild = <int, List<AccountInfo>>{};
+    for (final ov in overviews) {
+      final accts = await widget.repository.listAccounts(ov.child.id);
+      accountsByChild[ov.child.id] = accts
+          .where((a) => a.accountType == 'CASH_POCKET' || a.accountType == 'BANK_DEMAND')
+          .toList();
+    }
+    if (!mounted) return;
+    final res = await showDialog<_RedeemPointsResult>(
+      context: context,
+      builder: (_) => _RedeemPointsDialog(
+        overviews: overviews,
+        accountsByChild: accountsByChild,
+        pointsRateMinor: widget.familyOverview.pointsRateMinor,
+        initialChildId: _filterChildId ?? overviews.first.child.id,
+      ),
+    );
+    if (res == null || !mounted) return;
+    try {
+      final cashMinor = await widget.repository.redeemPointsToCash(
+        childId: res.childId,
+        points: res.points,
+        accountId: res.accountId,
+        note: res.note,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已兑换 ${res.points} 积分 → 入账 ${MoneyMath.formatMinor(cashMinor)}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('兑换失败：$e')));
+    }
+  }
+
   Future<void> _exportBackup() async {
     if (_busyBackup) return;
     setState(() => _busyBackup = true);
@@ -514,38 +612,60 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
       children: [
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(20),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             gradient: AppColors.parentHeroGradient,
-            borderRadius: BorderRadius.circular(24),
-            boxShadow: AppColors.softShadow,
+            borderRadius: BorderRadius.circular(26),
+            boxShadow: AppColors.parentHeroShadow,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Stack(
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    _filterChildId == null ? '家庭代管净资产' : '当前筛选孩子净资产',
-                    style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 13),
-                  ),
-                  Text(
-                    '${fam.childrenOverviews.length} 个孩子账户',
-                    style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 12),
-                  ),
-                ],
+              const Positioned(
+                top: -40,
+                right: -30,
+                child: GlowOrb(size: 165, color: Color(0x2E8BB8FF)),
               ),
-              const SizedBox(height: 6),
-              Text(
-                MoneyMath.formatMinor(filteredNet),
-                style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w700),
+              const Positioned(
+                bottom: -50,
+                left: -20,
+                child: GlowOrb(size: 140, color: Color(0x20FF9F68)),
               ),
-              const SizedBox(height: 4),
-              Text(
-                '总资产 ${MoneyMath.formatMinor(filteredAssets)}  −  负债 ${MoneyMath.formatMinor(filteredLiab)}',
-                style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 12),
-              ),
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _filterChildId == null ? '家庭代管净资产' : '当前筛选孩子净资产',
+                          style: const TextStyle(color: Color(0xE0FFF9F2), fontSize: 13.5, fontWeight: FontWeight.w500),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0x24FFFFFF),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: const Color(0x36FFFFFF), width: 0.8),
+                          ),
+                          child: Text(
+                            '${fam.childrenOverviews.length} 个孩子账户',
+                            style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      MoneyMath.formatMinor(filteredNet),
+                      style: const TextStyle(color: Colors.white, fontSize: 33, fontWeight: FontWeight.w800, letterSpacing: -0.6),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '总资产 ${MoneyMath.formatMinor(filteredAssets)}  −  负债 ${MoneyMath.formatMinor(filteredLiab)}',
+                      style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 12),
+                    ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -602,6 +722,9 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                     label: const Text('添加孩子'),
                   ),
                 ],
+              ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -717,12 +840,28 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
         const SizedBox(height: 14),
         SoftCard(
           color: AppColors.pendingBg,
+          borderColor: AppColors.pendingBorder,
+          radius: 22,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '待确认事项（${_pending.length}）',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.pendingInk),
+              Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: const Color(0xC8FFFFFF),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(Icons.notifications_active_rounded, size: 16, color: AppColors.pendingInk),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '待确认事项（${_pending.length}）',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.pendingInk),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               if (_loading)
@@ -767,6 +906,112 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        // 奖励积分与兑换卡
+        SoftCard(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFF8E1), Color(0xFFFFF1E6)],
+          ),
+          borderColor: const Color(0xFFFFE09E),
+          radius: 22,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFC107),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.star_rounded, color: Colors.white, size: 19),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('奖励积分与兑换', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
+                        Text(
+                          '当前比例：1 积分 = ${MoneyMath.formatMinor(fam.pointsRateMinor)}',
+                          style: const TextStyle(fontSize: 12, color: AppColors.pendingInk, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.pendingInk,
+                      side: const BorderSide(color: Color(0xFFE0B85A)),
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: _showPointsRateDialog,
+                    child: const Text('设置比例'),
+                  ),
+                ],
+              ),
+              if (filteredOverviews.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final ov in filteredOverviews)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xD8FFFFFF),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${ov.child.avatarEmoji} ${ov.child.name}：${ov.pointsBalance} 积分（≈ ${MoneyMath.formatMinor(ov.pointsCashValueMinor)}）',
+                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.inkSlate),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.coralMid,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      onPressed: _showAddPointsDialog,
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('奖励积分'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.parentSlate,
+                        backgroundColor: const Color(0xD8FFFFFF),
+                        side: const BorderSide(color: Color(0xFFE0B85A)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      onPressed: _showRedeemPointsDialog,
+                      icon: const Icon(Icons.redeem_rounded, size: 17),
+                      label: const Text('积分兑换现金'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         // 汇率设置卡
         SoftCard(
           child: Row(
@@ -804,7 +1049,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
               const Text('备份与演示数据', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               const Text(
-                '导出全部 10 张本地表为 JSON 备份，换手机后可一键恢复（兼容旧版 9 表备份）；恢复与清空均会自动重建防硬删双触发器。',
+                '导出全部 12 张本地表为 JSON 备份，换手机后可一键恢复（兼容旧版 9/10 表备份）；清空演示数据会保留当前积分兑换比例。',
                 style: TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -1886,6 +2131,410 @@ class _ConfirmedRow extends StatelessWidget {
             bg: AppColors.softTrack,
             fg: AppColors.inkMuted,
           ),
+      ],
+    );
+  }
+}
+
+
+class _PointsRateDialog extends StatefulWidget {
+  const _PointsRateDialog({required this.currentRateMinor});
+
+  final int currentRateMinor;
+
+  @override
+  State<_PointsRateDialog> createState() => _PointsRateDialogState();
+}
+
+class _PointsRateDialogState extends State<_PointsRateDialog> {
+  late final TextEditingController _rateCtrl;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _rateCtrl = TextEditingController(
+      text: (widget.currentRateMinor / 100.0).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _rateCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('设置积分兑换比例'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('1 积分可兑换人民币（元）：', style: TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _rateCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                prefixText: '¥ ',
+                hintText: '如 1.00 / 0.50 / 2.00',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: ['0.50', '1.00', '2.00', '5.00'].map((preset) {
+                return ActionChip(
+                  label: Text('¥$preset'),
+                  backgroundColor: AppColors.cashBg,
+                  onPressed: () => setState(() {
+                    _rateCtrl.text = preset;
+                    _error = null;
+                  }),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final minor = MoneyMath.parseMajorToMinor(_rateCtrl.text);
+            if (minor == null || minor <= 0) {
+              setState(() => _error = '请输入大于 0 的金额（最多两位小数）');
+              return;
+            }
+            Navigator.of(context).pop(minor);
+          },
+          child: const Text('保存比例'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddPointsResult {
+  const _AddPointsResult({
+    required this.childId,
+    required this.points,
+    required this.category,
+    required this.note,
+  });
+
+  final int childId;
+  final int points;
+  final String category;
+  final String? note;
+}
+
+class _AddPointsDialog extends StatefulWidget {
+  const _AddPointsDialog({required this.children, required this.initialChildId});
+
+  final List<ChildProfile> children;
+  final int initialChildId;
+
+  @override
+  State<_AddPointsDialog> createState() => _AddPointsDialogState();
+}
+
+class _AddPointsDialogState extends State<_AddPointsDialog> {
+  late int _childId;
+  String _category = 'CHORE';
+  final _pointsCtrl = TextEditingController(text: '2');
+  final _noteCtrl = TextEditingController();
+  String? _error;
+
+  static const _categories = [
+    'CHORE',
+    'HOMEWORK',
+    'GOOD_GRADE',
+    'TEACHER_PRAISE',
+    'OTHER',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _childId = widget.initialChildId;
+  }
+
+  @override
+  void dispose() {
+    _pointsCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('发放奖励积分'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<int>(
+              value: _childId,
+              decoration: const InputDecoration(labelText: '选择孩子'),
+              items: widget.children
+                  .map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}')))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _childId = v);
+              },
+            ),
+            const SizedBox(height: 12),
+            const Text('奖励原因', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _categories.map((cat) {
+                final sel = _category == cat;
+                return ChoiceChip(
+                  label: Text('${PointsLedgerItem.categoryEmojiOf(cat)} ${PointsLedgerItem.categoryLabelOf(cat)}'),
+                  selected: sel,
+                  selectedColor: AppColors.cashBg,
+                  onSelected: (_) => setState(() => _category = cat),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pointsCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(labelText: '积分数', errorText: _error),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [1, 2, 5, 10].map((val) {
+                return ActionChip(
+                  label: Text('+$val'),
+                  backgroundColor: AppColors.goalBg,
+                  onPressed: () => setState(() {
+                    _pointsCtrl.text = val.toString();
+                    _error = null;
+                  }),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              decoration: const InputDecoration(hintText: '备注（如：帮收拾玩具、数学单元满分）'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.coralMid),
+          onPressed: () {
+            final pts = int.tryParse(_pointsCtrl.text.trim());
+            if (pts == null || pts <= 0) {
+              setState(() => _error = '请输入大于 0 的整数积分');
+              return;
+            }
+            Navigator.of(context).pop(
+              _AddPointsResult(
+                childId: _childId,
+                points: pts,
+                category: _category,
+                note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+              ),
+            );
+          },
+          child: const Text('确认发放'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RedeemPointsResult {
+  const _RedeemPointsResult({
+    required this.childId,
+    required this.points,
+    required this.accountId,
+    this.note,
+  });
+
+  final int childId;
+  final int points;
+  final int accountId;
+  final String? note;
+}
+
+class _RedeemPointsDialog extends StatefulWidget {
+  const _RedeemPointsDialog({
+    required this.overviews,
+    required this.accountsByChild,
+    required this.pointsRateMinor,
+    required this.initialChildId,
+  });
+
+  final List<ChildOverview> overviews;
+  final Map<int, List<AccountInfo>> accountsByChild;
+  final int pointsRateMinor;
+  final int initialChildId;
+
+  @override
+  State<_RedeemPointsDialog> createState() => _RedeemPointsDialogState();
+}
+
+class _RedeemPointsDialogState extends State<_RedeemPointsDialog> {
+  late int _childId;
+  int? _accountId;
+  final _pointsCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  String? _error;
+
+  ChildOverview get _currentOverview => widget.overviews.firstWhere(
+        (e) => e.child.id == _childId,
+        orElse: () => widget.overviews.first,
+      );
+
+  List<AccountInfo> get _currentAccounts => widget.accountsByChild[_childId] ?? const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _childId = widget.initialChildId;
+    final accts = _currentAccounts;
+    _accountId = accts.isNotEmpty ? accts.first.id : null;
+  }
+
+  @override
+  void dispose() {
+    _pointsCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bal = _currentOverview.pointsBalance;
+    final typedPts = int.tryParse(_pointsCtrl.text.trim()) ?? 0;
+    final previewCash = typedPts > 0 ? typedPts * widget.pointsRateMinor : 0;
+
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('积分兑换现金'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<int>(
+              value: _childId,
+              decoration: const InputDecoration(labelText: '选择孩子'),
+              items: widget.overviews
+                  .map((ov) => DropdownMenuItem(
+                        value: ov.child.id,
+                        child: Text('${ov.child.avatarEmoji} ${ov.child.name}（可用 ${ov.pointsBalance} 积分）'),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _childId = v;
+                  final accts = _currentAccounts;
+                  _accountId = accts.isNotEmpty ? accts.first.id : null;
+                  _error = null;
+                });
+              },
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '当前可用：$bal 积分 · 比例 1 积分 = ${MoneyMath.formatMinor(widget.pointsRateMinor)}',
+              style: const TextStyle(fontSize: 12, color: AppColors.pendingInk, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _pointsCtrl,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() => _error = null),
+              decoration: InputDecoration(
+                labelText: '兑换积分数',
+                hintText: '最多 $bal 积分',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.goalBg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '折合入账现金：${MoneyMath.formatMinor(previewCash)}',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.growTeal),
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (_currentAccounts.isNotEmpty)
+              DropdownButtonFormField<int>(
+                value: _accountId,
+                decoration: const InputDecoration(labelText: '入账现金账户'),
+                items: _currentAccounts
+                    .map((a) => DropdownMenuItem(value: a.id, child: Text(a.name)))
+                    .toList(),
+                onChanged: (v) => setState(() => _accountId = v),
+              ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              decoration: const InputDecoration(hintText: '可选备注'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final pts = int.tryParse(_pointsCtrl.text.trim());
+            if (pts == null || pts <= 0) {
+              setState(() => _error = '请输入大于 0 的整数积分');
+              return;
+            }
+            if (pts > bal) {
+              setState(() => _error = '超过当前可用积分（$bal）');
+              return;
+            }
+            if (_accountId == null) {
+              setState(() => _error = '未找到可用现金账户');
+              return;
+            }
+            Navigator.of(context).pop(
+              _RedeemPointsResult(
+                childId: _childId,
+                points: pts,
+                accountId: _accountId!,
+                note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+              ),
+            );
+          },
+          child: const Text('确认兑换并入账'),
+        ),
       ],
     );
   }

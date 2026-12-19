@@ -40,12 +40,12 @@ class WishesScreen extends StatelessWidget {
     final year = DateTime.now().year;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text('${overview.child.name}的心愿罐', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            Text('${overview.child.name}的心愿罐', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             TextButton.icon(
               onPressed: () => _showAddGoalDialog(context),
               icon: const Icon(Icons.add_rounded, size: 18, color: AppColors.growTeal),
@@ -59,6 +59,7 @@ class WishesScreen extends StatelessWidget {
         for (final g in overview.goals) ...[
           SoftCard(
             color: g.isAssetGoal ? AppColors.etfBg : AppColors.goalBg,
+            borderColor: const Color(0x88FFFFFF),
             radius: 24,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -66,16 +67,23 @@ class WishesScreen extends StatelessWidget {
                 Row(
                   children: [
                     Container(
-                      width: 34,
-                      height: 34,
+                      width: 38,
+                      height: 38,
                       decoration: BoxDecoration(
-                        color: const Color(0xC8FFFFFF),
-                        borderRadius: BorderRadius.circular(11),
+                        gradient: g.isAssetGoal ? AppColors.etfIconGradient : const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF6DD5B0), Color(0xFF24A184)],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x142B3A55), blurRadius: 8, offset: Offset(0, 3)),
+                        ],
                       ),
                       child: Icon(
                         g.isAssetGoal ? Icons.trending_up_rounded : Icons.favorite_rounded,
-                        size: 18,
-                        color: g.isAssetGoal ? AppColors.etfIcon : AppColors.goalIcon,
+                        size: 19,
+                        color: Colors.white,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -83,43 +91,59 @@ class WishesScreen extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(g.title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                          Text(g.title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
                           const SizedBox(height: 3),
                           StatusBadge(
                             text: g.isAssetGoal ? '🌱 会生钱（资产）' : '🎁 纯消耗（消费）',
-                            bg: const Color(0xC8FFFFFF),
+                            bg: const Color(0xD8FFFFFF),
                             fg: g.isAssetGoal ? AppColors.etfIcon : AppColors.growTeal,
                           ),
                         ],
                       ),
                     ),
-                    Text(
-                      '${(g.progress * 100).round()}%',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: g.isAssetGoal ? AppColors.etfIcon : AppColors.growTeal,
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xDCFFFFFF),
+                        borderRadius: BorderRadius.circular(999),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x0D2B3A55), blurRadius: 6, offset: Offset(0, 2)),
+                        ],
+                      ),
+                      child: Text(
+                        '${(g.progress * 100).round()}%',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: g.isAssetGoal ? AppColors.etfIcon : AppColors.growTeal,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 11),
                 Text(
                   '已攒 ${MoneyMath.formatMinor(g.savedMinor)} / 目标 ${MoneyMath.formatMinor(g.targetMinor)}',
-                  style: const TextStyle(fontSize: 13, color: AppColors.inkMuted),
+                  style: const TextStyle(fontSize: 12.8, color: AppColors.inkMuted, fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 8),
-                GrowthProgressBar(progress: g.progress, height: 9),
+                GrowthProgressBar(
+                  progress: g.progress,
+                  height: 10,
+                  trackColor: const Color(0x99FFFFFF),
+                  gradient: g.isAssetGoal ? AppColors.assetGoalGradient : AppColors.progressGradient,
+                ),
               ],
             ),
           ),
           const SizedBox(height: 12),
         ],
         SoftCard(
+          radius: 22,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('财商勋章墙', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              const Text('财商勋章墙', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
@@ -128,7 +152,7 @@ class WishesScreen extends StatelessWidget {
                   _badge('🏅 第一笔压岁钱', AppColors.cashBg),
                   if (overview.totalDividendMinor > 0) _badge('🍎 小果农 · 首次结果', AppColors.etfBg),
                   if (overview.liabilitiesMinor == 0) _badge('✨ 零负债小达人', AppColors.goalBg),
-                  _badge('🛡️ 账本确权小卫士', AppColors.goalBg),
+                  _badge('🛡️ 账本确权小卫士', AppColors.macaronLavender),
                   if (daysLeft != null) _badge('🎂 18岁约定 $daysLeft天', AppColors.stockBg),
                 ],
               ),
@@ -136,8 +160,16 @@ class WishesScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        PointsStarCard(
+          pointsBalance: overview.pointsBalance,
+          pointsRateMinor: overview.pointsRateMinor,
+          recentPoints: overview.recentPoints,
+          maxItems: 5,
+        ),
+        const SizedBox(height: 12),
+        // 年度小股东年报：柔和马卡龙四格数据卡
         SoftCard(
-          color: AppColors.cashBg,
+          color: AppColors.creamCard,
           radius: 24,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -145,10 +177,10 @@ class WishesScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('$year 年度小股东年报', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
+                  Text('📘 $year 年度小股东年报', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
                   StatusBadge(
-                    text: overview.child.avatarEmoji + ' ' + overview.child.name,
-                    bg: const Color(0xC8FFFFFF),
+                    text: '${overview.child.avatarEmoji} ${overview.child.name}',
+                    bg: AppColors.cashBg,
                     fg: AppColors.cashIcon,
                   ),
                 ],
@@ -156,25 +188,61 @@ class WishesScreen extends StatelessWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(child: _reportCell('收到压岁钱', MoneyMath.formatMinor(overview.yearRedEnvelopeMinor))),
-                  const SizedBox(width: 8),
-                  Expanded(child: _reportCell('睡后分红(结果了)', MoneyMath.formatMinor(overview.yearDividendMinor))),
+                  Expanded(
+                    child: _reportCell(
+                      '🧧 收到压岁钱',
+                      MoneyMath.formatMinor(overview.yearRedEnvelopeMinor),
+                      AppColors.macaronPeach,
+                      AppColors.cashIcon,
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: _reportCell(
+                      '🍎 睡后分红(结果了)',
+                      MoneyMath.formatMinor(overview.yearDividendMinor),
+                      AppColors.macaronMint,
+                      AppColors.growTeal,
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 9),
               Row(
                 children: [
-                  Expanded(child: _reportCell('已还清借条', '${overview.paidOffLiabilitiesCount} 张')),
-                  const SizedBox(width: 8),
-                  Expanded(child: _reportCell('当前净资产', MoneyMath.formatMinor(overview.netAssetsMinor))),
+                  Expanded(
+                    child: _reportCell(
+                      '🧾 已还清借条',
+                      '${overview.paidOffLiabilitiesCount} 张',
+                      AppColors.macaronLavender,
+                      const Color(0xFF6B52A8),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: _reportCell(
+                      '💎 当前净资产',
+                      MoneyMath.formatMinor(overview.netAssetsMinor),
+                      AppColors.macaronSky,
+                      AppColors.etfIcon,
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                overview.yearDividendMinor > 0
-                    ? '今年的睡后分红${MoneyMath.dividendLifeAnchor(overview.yearDividendMinor)}，好公司正在悄悄替你打工！'
-                    : '把压岁钱稳稳放进会生钱的篮子里，明年就能收获第一批小果实啦。',
-                style: const TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.inkSlate),
+              const SizedBox(height: 11),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: AppColors.cashBg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  overview.yearDividendMinor > 0
+                      ? '今年的睡后分红${MoneyMath.dividendLifeAnchor(overview.yearDividendMinor)}，好公司正在悄悄替你打工！'
+                      : '把压岁钱稳稳放进会生钱的篮子里，明年就能收获第一批小果实啦。',
+                  style: const TextStyle(fontSize: 12.5, height: 1.45, color: AppColors.inkSlate),
+                ),
               ),
             ],
           ),
@@ -183,25 +251,33 @@ class WishesScreen extends StatelessWidget {
     );
   }
 
-  Widget _reportCell(String label, String value) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  Widget _reportCell(String label, String value, Color bg, Color accent) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         decoration: BoxDecoration(
-          color: const Color(0xD8FFFFFF),
-          borderRadius: BorderRadius.circular(14),
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0x88FFFFFF)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted)),
-            const SizedBox(height: 3),
-            Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
+            Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: accent)),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppColors.inkSlate, letterSpacing: -0.2),
+            ),
           ],
         ),
       );
 
   Widget _badge(String text, Color bg) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: const Color(0x88FFFFFF)),
+        ),
         child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
       );
 }

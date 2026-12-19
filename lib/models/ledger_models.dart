@@ -433,6 +433,78 @@ class FxRateInfo {
   final String rateDate;
 }
 
+
+class PointsLedgerItem {
+  const PointsLedgerItem({
+    required this.id,
+    required this.childId,
+    required this.pointsDelta,
+    required this.category,
+    this.note,
+    required this.txDate,
+    this.redeemedTxId,
+    this.createdAt,
+  });
+
+  final int id;
+  final int childId;
+  final int pointsDelta;
+  final String category; // CHORE/HOMEWORK/GOOD_GRADE/TEACHER_PRAISE/OTHER/REDEEM
+  final String? note;
+  final String txDate;
+  final int? redeemedTxId;
+  final String? createdAt;
+
+  bool get isRedeem => category == 'REDEEM' || pointsDelta < 0;
+
+  String get categoryLabel => categoryLabelOf(category);
+
+  static String categoryLabelOf(String cat) {
+    switch (cat) {
+      case 'CHORE':
+        return '做家务';
+      case 'HOMEWORK':
+        return '提前完成作业';
+      case 'GOOD_GRADE':
+        return '取得好成绩';
+      case 'TEACHER_PRAISE':
+        return '老师表扬';
+      case 'REDEEM':
+        return '兑换现金';
+      default:
+        return '其他';
+    }
+  }
+
+  static String categoryEmojiOf(String cat) {
+    switch (cat) {
+      case 'CHORE':
+        return '🧹';
+      case 'HOMEWORK':
+        return '📚';
+      case 'GOOD_GRADE':
+        return '🏆';
+      case 'TEACHER_PRAISE':
+        return '🌟';
+      case 'REDEEM':
+        return '💰';
+      default:
+        return '✨';
+    }
+  }
+
+  factory PointsLedgerItem.fromMap(Map<String, Object?> map) => PointsLedgerItem(
+        id: map['id'] as int,
+        childId: map['child_id'] as int,
+        pointsDelta: (map['points_delta'] as num).toInt(),
+        category: (map['category'] as String?) ?? 'OTHER',
+        note: map['note'] as String?,
+        txDate: (map['tx_date'] as String?) ?? '',
+        redeemedTxId: (map['redeemed_tx_id'] as num?)?.toInt(),
+        createdAt: map['created_at'] as String?,
+      );
+}
+
 class ChildOverview {
   const ChildOverview({
     required this.child,
@@ -450,6 +522,9 @@ class ChildOverview {
     required this.paidOffLiabilitiesCount,
     required this.yearRedEnvelopeMinor,
     required this.yearDividendMinor,
+    this.pointsBalance = 0,
+    this.pointsRateMinor = 100,
+    this.recentPoints = const [],
   });
 
   final ChildProfile child;
@@ -467,6 +542,11 @@ class ChildOverview {
   final int paidOffLiabilitiesCount;
   final int yearRedEnvelopeMinor;
   final int yearDividendMinor;
+  final int pointsBalance;
+  final int pointsRateMinor;
+  final List<PointsLedgerItem> recentPoints;
+
+  int get pointsCashValueMinor => pointsBalance * pointsRateMinor;
 
   int get totalAssetsMinor => cashMinor + stockMinor + etfMinor;
   int get netAssetsMinor => totalAssetsMinor - liabilitiesMinor;
@@ -480,6 +560,7 @@ class FamilyOverview {
     required this.totalFamilyLiabilitiesMinor,
     required this.totalPendingCount,
     required this.fxRates,
+    this.pointsRateMinor = 100,
   });
 
   final List<ChildOverview> childrenOverviews;
@@ -487,6 +568,7 @@ class FamilyOverview {
   final int totalFamilyLiabilitiesMinor;
   final int totalPendingCount;
   final List<FxRateInfo> fxRates;
+  final int pointsRateMinor;
 
   int get totalFamilyNetAssetsMinor => totalFamilyAssetsMinor - totalFamilyLiabilitiesMinor;
 }

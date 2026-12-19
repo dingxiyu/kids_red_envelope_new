@@ -2,13 +2,13 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 本地 SQLite 数据库管理 V2.5（10 张范式化表 + v1→v2 增量迁移 + 双触发器 + 小借条/买入理由/汇率示例）
+/// 本地 SQLite 数据库管理 V2.7（12 张范式化表 + v1→v2→v3 增量迁移 + 双触发器 + 奖励积分与兑换比例）
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'kids_red_envelope_v2.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
 
   Database? _db;
 
@@ -37,6 +37,9 @@ class AppDatabase {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _migrateV1ToV2(db);
+        }
+        if (oldVersion < 3) {
+          await _migrateV2ToV3(db);
         }
       },
     );
@@ -86,6 +89,37 @@ class AppDatabase {
     ''');
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_liabilities_child_status ON liabilities(child_id, status);',
+    );
+  }
+
+
+  Future<void> _migrateV2ToV3(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS app_settings (
+          key        TEXT PRIMARY KEY,
+          value      TEXT NOT NULL,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS points_ledger (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+          points_delta   INTEGER NOT NULL,
+          category       TEXT    NOT NULL CHECK (category IN (
+                             'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM'
+                         )),
+          note           TEXT,
+          tx_date        TEXT    NOT NULL,
+          redeemed_tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+          created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+      );
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);',
+    );
+    await db.execute(
+      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');",
     );
   }
 
@@ -330,6 +364,37 @@ class AppDatabase {
         'currency': 'CNY',
         'status': 'ACTIVE',
         'note': '约定用下半年零花钱慢慢还清',
+      });
+
+      // 11. 默认积分兑换比例（1 积分 = ¥1.00 = 100 分）与示例奖励积分
+      await txn.insert(
+        'app_settings',
+        {'key': 'points_rate_minor', 'value': '100'},
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      await txn.insert('points_ledger', {
+        'child_id': leleId, 'points_delta': 2, 'category': 'CHORE',
+        'note': '帮妈妈收拾玩具和绘本', 'tx_date': '2026-12-10',
+      });
+      await txn.insert('points_ledger', {
+        'child_id': leleId, 'points_delta': 5, 'category': 'HOMEWORK',
+        'note': '提前完成数学作业', 'tx_date': '2026-12-12',
+      });
+      await txn.insert('points_ledger', {
+        'child_id': leleId, 'points_delta': 10, 'category': 'GOOD_GRADE',
+        'note': '单元测试拿了满分', 'tx_date': '2026-12-15',
+      });
+      await txn.insert('points_ledger', {
+        'child_id': leleId, 'points_delta': 8, 'category': 'TEACHER_PRAISE',
+        'note': '主动帮同学打扫教室被老师表扬', 'tx_date': '2026-12-17',
+      });
+      await txn.insert('points_ledger', {
+        'child_id': ananId, 'points_delta': 2, 'category': 'CHORE',
+        'note': '自己叠好小被子', 'tx_date': '2026-12-11',
+      });
+      await txn.insert('points_ledger', {
+        'child_id': ananId, 'points_delta': 5, 'category': 'TEACHER_PRAISE',
+        'note': '幼儿园得到小红花表扬', 'tx_date': '2026-12-16',
       });
     });
   }

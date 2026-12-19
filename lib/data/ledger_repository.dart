@@ -24,6 +24,7 @@ class BackupPreview {
   int get assetCount => counts['assets'] ?? tables['assets']?.length ?? 0;
   int get goalCount => counts['goals'] ?? tables['goals']?.length ?? 0;
   int get liabilityCount => counts['liabilities'] ?? tables['liabilities']?.length ?? 0;
+  int get pointsCount => counts['points_ledger'] ?? tables['points_ledger']?.length ?? 0;
 }
 
 /// V2.5 多孩隔离账本仓库（10 表、负债与净资产、小股东买入理由、储蓄匹配金、汇率折算、兼容 V2.4 旧备份）
@@ -33,6 +34,7 @@ class LedgerRepository {
 
   /// 外键正序（父表 -> 子表）
   static const List<String> _backupTableOrder = [
+    'app_settings',
     'children',
     'accounts',
     'assets',
@@ -43,12 +45,13 @@ class LedgerRepository {
     'fx_rates',
     'goals',
     'liabilities',
+    'points_ledger',
   ];
 
   /// 必需的核心表（liabilities 为 V2.5 新增，导入 V2.4 旧 9 表备份时允许缺失并视为空数组）
-  static const Set<String> _optionalBackupTables = {'liabilities'};
+  static const Set<String> _optionalBackupTables = {'liabilities', 'app_settings', 'points_ledger'};
 
-  static const int currentBackupSchemaVersion = 2;
+  static const int currentBackupSchemaVersion = 3;
   static const String backupAppId = 'kids_red_envelope';
 
   Future<void> _dropProtectionTriggers(Transaction txn) async {
@@ -82,7 +85,7 @@ class LedgerRepository {
     final counts = <String, int>{};
 
     for (final table in _backupTableOrder) {
-      final rows = await db.query(table, orderBy: 'id ASC');
+      final rows = await db.query(table, orderBy: table == 'app_settings' ? 'key ASC' : 'id ASC');
       tables[table] = rows;
       counts[table] = rows.length;
     }
@@ -188,6 +191,11 @@ class LedgerRepository {
         }
       }
 
+      await txn.insert(
+        'app_settings',
+        {'key': 'points_rate_minor', 'value': '100'},
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
       await _recreateProtectionTriggers(txn);
     });
 
@@ -245,6 +253,7 @@ class LedgerRepository {
       );
       await txn.delete('transactions', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('goals', where: 'child_id = ?', whereArgs: [childId]);
+      await txn.delete('points_ledger', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('liabilities', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('accounts', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('children', where: 'id = ?', whereArgs: [childId]);
@@ -263,6 +272,7 @@ class LedgerRepository {
       await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
       await txn.delete('transactions');
       await txn.delete('goals');
+      await txn.delete('points_ledger');
       await txn.delete('liabilities');
       await txn.delete('asset_prices');
       await txn.delete('fx_rates');
@@ -930,7 +940,7 @@ class LedgerRepository {
     return rows.map(_mapTx).toList();
   }
 
-  Future<ChildOverview> getOverview(int childId, {Map<String, int>? fxToCny}) async {
+  Future<ChildOverview> getOverview(int childId, {Map<String, int>? fxToCny, int? pointsRateMinor}) async {
     final db = await _appDb.database;
     final fxMap = fxToCny ?? await _fxToCnyMap();
     final currentYear = DateTime.now().year.toString();
@@ -1106,6 +1116,10 @@ class LedgerRepository {
       }
     }
 
+    final resolvedPointsRate = pointsRateMinor ?? await getPointsRateMinor();
+    final pointsBalance = await getChildPointsBalance(childId);
+    final recentPoints = await listChildPoints(childId, limit: 10);
+
     return ChildOverview(
       child: child,
       cashMinor: cashMinor,
@@ -1122,11 +1136,15 @@ class LedgerRepository {
       paidOffLiabilitiesCount: paidOffCount,
       yearRedEnvelopeMinor: yearRedEnvelopeMinor,
       yearDividendMinor: yearDividendMinor,
+      pointsBalance: pointsBalance,
+      pointsRateMinor: resolvedPointsRate,
+      recentPoints: recentPoints,
     );
   }
 
   Future<FamilyOverview> getAllChildrenOverview() async {
     final fxRates = await getLatestFxRates();
+    final pointsRateMinor = await getPointsRateMinor();
     final fxMap = <String, int>{'CNY': MoneyMath.fxScale};
     for (final f in fxRates) {
       fxMap[f.baseCurrency] = f.rateScaled;
@@ -1137,7 +1155,7 @@ class LedgerRepository {
     var totalLiabilities = 0;
     var totalPending = 0;
     for (final c in children) {
-      final ov = await getOverview(c.id, fxToCny: fxMap);
+      final ov = await getOverview(c.id, fxToCny: fxMap, pointsRateMinor: pointsRateMinor);
       list.add(ov);
       totalAssets += ov.totalAssetsMinor;
       totalLiabilities += ov.liabilitiesMinor;
@@ -1149,7 +1167,162 @@ class LedgerRepository {
       totalFamilyLiabilitiesMinor: totalLiabilities,
       totalPendingCount: totalPending,
       fxRates: fxRates,
+      pointsRateMinor: pointsRateMinor,
     );
+  }
+
+
+  static const String pointsRateSettingKey = 'points_rate_minor';
+
+  /// 读取当前积分兑换比例（分/积分），默认 100 表示 1 积分 = ¥1.00
+  Future<int> getPointsRateMinor() async {
+    final db = await _appDb.database;
+    final rows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [pointsRateSettingKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 100;
+    final parsed = int.tryParse((rows.first['value'] ?? '').toString());
+    return (parsed != null && parsed > 0) ? parsed : 100;
+  }
+
+  /// 更新积分兑换比例（整数分/积分，例如 50 表示 1 积分 = ¥0.50）
+  Future<void> setPointsRateMinor(int rateMinor) async {
+    if (rateMinor <= 0) {
+      throw ArgumentError('兑换比例必须大于 0');
+    }
+    final db = await _appDb.database;
+    await db.insert(
+      'app_settings',
+      {
+        'key': pointsRateSettingKey,
+        'value': rateMinor.toString(),
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<int> getChildPointsBalance(int childId) async {
+    final db = await _appDb.database;
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(SUM(points_delta), 0) AS v FROM points_ledger WHERE child_id = ?',
+      [childId],
+    );
+    return (rows.first['v'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<List<PointsLedgerItem>> listChildPoints(int childId, {int limit = 20}) async {
+    final db = await _appDb.database;
+    final rows = await db.query(
+      'points_ledger',
+      where: 'child_id = ?',
+      whereArgs: [childId],
+      orderBy: 'tx_date DESC, id DESC',
+      limit: limit,
+    );
+    return rows.map(PointsLedgerItem.fromMap).toList();
+  }
+
+  /// 发放奖励积分（做家务/提前完成作业/取得好成绩/老师表扬/其他）
+  Future<int> addRewardPoints({
+    required int childId,
+    required int points,
+    required String category,
+    String? note,
+    String? txDate,
+  }) async {
+    if (points <= 0) {
+      throw ArgumentError('奖励积分数必须大于 0');
+    }
+    const allowed = {'CHORE', 'HOMEWORK', 'GOOD_GRADE', 'TEACHER_PRAISE', 'OTHER'};
+    final safeCategory = allowed.contains(category) ? category : 'OTHER';
+    final db = await _appDb.database;
+    return db.insert('points_ledger', {
+      'child_id': childId,
+      'points_delta': points,
+      'category': safeCategory,
+      'note': (note != null && note.trim().isNotEmpty) ? note.trim() : PointsLedgerItem.categoryLabelOf(safeCategory),
+      'tx_date': txDate ?? _isoDate(DateTime.now()),
+    });
+  }
+
+  /// 在单个事务内将奖励积分兑换成已确认现金流水（INTEREST 类型）并扣减积分
+  Future<int> redeemPointsToCash({
+    required int childId,
+    required int points,
+    required int accountId,
+    String? note,
+    String? txDate,
+  }) async {
+    if (points <= 0) {
+      throw ArgumentError('兑换积分数必须大于 0');
+    }
+    final db = await _appDb.database;
+    final dateStr = txDate ?? _isoDate(DateTime.now());
+    final nowStr = DateTime.now().toIso8601String();
+
+    return db.transaction((txn) async {
+      final balRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(points_delta), 0) AS v FROM points_ledger WHERE child_id = ?',
+        [childId],
+      );
+      final balance = (balRows.first['v'] as num?)?.toInt() ?? 0;
+      if (points > balance) {
+        throw StateError('积分余额不足：当前可用 $balance 积分，想兑换 $points 积分');
+      }
+
+      final rateRows = await txn.query(
+        'app_settings',
+        where: 'key = ?',
+        whereArgs: [pointsRateSettingKey],
+        limit: 1,
+      );
+      final rateMinor = rateRows.isEmpty
+          ? 100
+          : (int.tryParse((rateRows.first['value'] ?? '').toString()) ?? 100);
+      final safeRateMinor = rateMinor > 0 ? rateMinor : 100;
+      final cashMinor = points * safeRateMinor;
+
+      final cashAssetRows = await txn.query(
+        'assets',
+        columns: ['id'],
+        where: "asset_type = 'CASH' AND symbol = 'CNY'",
+        limit: 1,
+      );
+      final cnyAssetId = cashAssetRows.isEmpty ? null : cashAssetRows.first['id'] as int?;
+
+      final txNote = (note != null && note.trim().isNotEmpty)
+          ? '奖励积分兑换（$points 积分 × ${MoneyMath.formatMinor(safeRateMinor)}）· ${note.trim()}'
+          : '奖励积分兑换（$points 积分 × ${MoneyMath.formatMinor(safeRateMinor)}）';
+
+      final txId = await txn.insert('transactions', {
+        'child_id': childId,
+        'account_id': accountId,
+        'asset_id': cnyAssetId,
+        'tx_type': 'INTEREST',
+        'amount_minor': cashMinor,
+        'currency': 'CNY',
+        'tx_date': dateStr,
+        'approval_status': 'confirmed',
+        'confirmed_by': '家长',
+        'confirmed_at': nowStr,
+        'sticker_or_note': txNote,
+      });
+
+      await txn.insert('points_ledger', {
+        'child_id': childId,
+        'points_delta': -points,
+        'category': 'REDEEM',
+        'note': txNote,
+        'tx_date': dateStr,
+        'redeemed_tx_id': txId,
+      });
+
+      return cashMinor;
+    });
   }
 
   LedgerTxItem _mapTx(Map<String, Object?> r) => LedgerTxItem(

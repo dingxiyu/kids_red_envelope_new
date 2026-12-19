@@ -10,7 +10,7 @@ import 'parent_desk_screen.dart';
 import 'record_sheet.dart';
 import 'wishes_screen.dart';
 
-/// 主壳：64px 高圆角阴影底部标签栏 + 中间凸起圆角方形悬浮 `+` 按钮 + 空状态保护
+/// 主壳：64px 高圆角阴影底部标签栏 + 中间凸起圆角方形悬浮 `+` 按钮（带按压微动效）+ 空状态保护
 class RootShell extends StatefulWidget {
   const RootShell({super.key});
 
@@ -97,21 +97,29 @@ class _RootShellState extends State<RootShell> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 24, 24, 110),
         child: SoftCard(
-          radius: 24,
+          radius: 26,
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 60,
-                height: 60,
+                width: 68,
+                height: 68,
                 decoration: BoxDecoration(
-                  color: AppColors.cashBg,
                   borderRadius: BorderRadius.circular(20),
+                  boxShadow: AppColors.heroShadow,
                 ),
-                child: const Icon(Icons.savings_rounded, size: 30, color: AppColors.cashIcon),
+                clipBehavior: Clip.antiAlias,
+                child: Image.asset(
+                  'assets/icon/app_icon.png',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: AppColors.cashBg,
+                    child: const Icon(Icons.savings_rounded, size: 32, color: AppColors.cashIcon),
+                  ),
+                ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
               const SizedBox(height: 6),
               Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted, height: 1.45)),
@@ -383,25 +391,26 @@ class _CustomBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bottomPad = MediaQuery.of(context).padding.bottom;
     return SizedBox(
-      height: 78 + bottomPad,
+      height: 82 + bottomPad,
       child: Stack(
         alignment: Alignment.bottomCenter,
         children: [
           Container(
             height: 64 + bottomPad,
-            padding: EdgeInsets.only(bottom: bottomPad, left: 8, right: 8),
+            padding: EdgeInsets.only(bottom: bottomPad, left: 10, right: 10),
             decoration: const BoxDecoration(
-              color: AppColors.creamCard,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              color: Color(0xFAFFF9F2),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+              border: Border(top: BorderSide(color: Color(0xAAFFFFFF), width: 1)),
               boxShadow: [
-                BoxShadow(color: Color(0x142B3A55), blurRadius: 18, offset: Offset(0, -4)),
+                BoxShadow(color: Color(0x182B3A55), blurRadius: 22, offset: Offset(0, -5)),
               ],
             ),
             child: Row(
               children: [
                 Expanded(child: _NavItem(icon: Icons.home_rounded, label: '首页', selected: currentIndex == 0, onTap: () => onTap(0))),
                 Expanded(child: _NavItem(icon: Icons.park_rounded, label: '花园', selected: currentIndex == 1, onTap: () => onTap(1))),
-                const SizedBox(width: 66),
+                const SizedBox(width: 68),
                 Expanded(child: _NavItem(icon: Icons.favorite_rounded, label: '心愿', selected: currentIndex == 2, onTap: () => onTap(2))),
                 Expanded(
                   child: _NavItem(
@@ -415,22 +424,51 @@ class _CustomBottomBar extends StatelessWidget {
             ),
           ),
           Positioned(
-            bottom: 20 + bottomPad,
-            child: GestureDetector(
-              onTap: onAddTap,
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: AppColors.kidsHeroGradient,
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: AppColors.fabShadow,
-                ),
-                child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
-              ),
-            ),
+            bottom: 21 + bottomPad,
+            child: _AnimatedAddFab(onTap: onAddTap),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AnimatedAddFab extends StatefulWidget {
+  const _AnimatedAddFab({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  State<_AnimatedAddFab> createState() => _AnimatedAddFabState();
+}
+
+class _AnimatedAddFabState extends State<_AnimatedAddFab> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      child: AnimatedScale(
+        scale: _pressed ? 0.91 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOut,
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            gradient: AppColors.kidsHeroGradient,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x88FFFFFF), width: 1.5),
+            boxShadow: AppColors.fabShadow,
+          ),
+          child: const Icon(Icons.add_rounded, color: Colors.white, size: 31),
+        ),
       ),
     );
   }
@@ -458,7 +496,15 @@ class _NavItem extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 22, color: selected ? AppColors.coralStart : color),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.cashBg : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Icon(icon, size: 22, color: selected ? AppColors.coralMid : color),
+          ),
           const SizedBox(height: 2),
           Text(
             label,

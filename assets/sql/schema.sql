@@ -1,4 +1,4 @@
--- 压岁钱小金库 V2.5 — 10 张范式化 SQLite 表 + 防硬删双触发器
+-- 压岁钱小金库 V2.7 — 12 张范式化 SQLite 表（新增 app_settings 与 points_ledger）+ 防硬删双触发器
 -- 精度约定：
 --   amount_minor / fee_minor / principal_minor / repaid_minor -> INTEGER 最小货币单位（分/cents，×100）
 --   qty_scaled               -> INTEGER 股数/份额放大 10^6
@@ -155,6 +155,28 @@ CREATE TABLE IF NOT EXISTS fx_rates (
     UNIQUE (base_currency, quote_currency, rate_date)
 );
 
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS points_ledger (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    points_delta   INTEGER NOT NULL,
+    category       TEXT    NOT NULL CHECK (category IN (
+                       'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM'
+                   )),
+    note           TEXT,
+    tx_date        TEXT    NOT NULL,
+    redeemed_tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');
+
 CREATE INDEX IF NOT EXISTS idx_tx_child_date  ON transactions(child_id, tx_date DESC);
 CREATE INDEX IF NOT EXISTS idx_tx_account     ON transactions(account_id, tx_date DESC);
 CREATE INDEX IF NOT EXISTS idx_tx_source_type ON transactions(child_id, tx_type, source_id, tx_date);
@@ -167,6 +189,7 @@ CREATE INDEX IF NOT EXISTS idx_price_asset    ON asset_prices(asset_id, price_da
 CREATE INDEX IF NOT EXISTS idx_fx_pair_date   ON fx_rates(base_currency, quote_currency, rate_date DESC);
 CREATE INDEX IF NOT EXISTS idx_goals_status   ON goals(child_id, status);
 CREATE INDEX IF NOT EXISTS idx_liabilities_child_status ON liabilities(child_id, status);
+CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);
 
 CREATE TRIGGER IF NOT EXISTS trg_tx_no_hard_delete_confirmed
 BEFORE DELETE ON transactions
