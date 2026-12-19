@@ -363,7 +363,7 @@ class PointsStarCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                     decoration: BoxDecoration(
-                      color: items[i].isRedeem ? const Color(0xFFE5F4FF) : const Color(0xD8FFFFFF),
+                      color: items[i].isPenalty ? const Color(0xFFFCEEEB) : (items[i].isRedeem ? const Color(0xFFE5F4FF) : const Color(0xD8FFFFFF)),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
@@ -371,7 +371,7 @@ class PointsStarCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
-                        color: items[i].isRedeem ? AppColors.etfIcon : AppColors.pendingInk,
+                        color: items[i].isPenalty ? const Color(0xFFA05B52) : (items[i].isRedeem ? AppColors.etfIcon : AppColors.pendingInk),
                       ),
                     ),
                   ),
@@ -390,7 +390,7 @@ class PointsStarCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: items[i].isRedeem ? AppColors.etfIcon : AppColors.growTeal,
+                      color: items[i].isPenalty ? const Color(0xFFB56B5E) : (items[i].isRedeem ? AppColors.etfIcon : AppColors.growTeal),
                     ),
                   ),
                 ],

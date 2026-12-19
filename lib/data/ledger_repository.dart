@@ -1316,6 +1316,43 @@ class LedgerRepository {
     });
   }
 
+
+  /// 温和约定扣积分（最多扣至 0，防止孩子压力过大）
+  Future<void> deductPenaltyPoints({
+    required int childId,
+    required int points,
+    required String reasonTag,
+    String? note,
+    String? txDate,
+  }) async {
+    if (points <= 0) {
+      throw ArgumentError('扣分数值必须为大于 0 的整数');
+    }
+    final db = await _appDb.database;
+    final dateStr = txDate ?? _isoDate(DateTime.now());
+    final cleanNote = (note != null && note.trim().isNotEmpty)
+        ? '$reasonTag · ${note.trim()}'
+        : reasonTag;
+
+    await db.transaction((txn) async {
+      final balRows = await txn.rawQuery(
+        'SELECT COALESCE(SUM(points_delta), 0) AS v FROM points_ledger WHERE child_id = ?',
+        [childId],
+      );
+      final balance = (balRows.first['v'] as num?)?.toInt() ?? 0;
+      if (points > balance) {
+        throw StateError('最多可扣 $balance 分（当前余额 $balance 积分，不会扣成负数）');
+      }
+      await txn.insert('points_ledger', {
+        'child_id': childId,
+        'points_delta': -points,
+        'category': 'PENALTY',
+        'note': cleanNote,
+        'tx_date': dateStr,
+      });
+    });
+  }
+
   /// 在单个事务内将奖励积分兑换成已确认现金流水（INTEREST 类型）并扣减积分
   Future<int> redeemPointsToCash({
     required int childId,

@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS points_ledger (
     child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
     points_delta   INTEGER NOT NULL,
     category       TEXT    NOT NULL CHECK (category IN (
-                       'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM'
+                       'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM','PENALTY'
                    )),
     note           TEXT,
     tx_date        TEXT    NOT NULL,

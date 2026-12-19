@@ -8,7 +8,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'kids_red_envelope_v2.db';
-  static const int _dbVersion = 4;
+  static const int _dbVersion = 5;
 
   Database? _db;
 
@@ -43,6 +43,9 @@ class AppDatabase {
         }
         if (oldVersion < 4) {
           await _migrateV3ToV4(db);
+        }
+        if (oldVersion < 5) {
+          await _migrateV4ToV5(db);
         }
       },
     );
@@ -110,7 +113,7 @@ class AppDatabase {
           child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
           points_delta   INTEGER NOT NULL,
           category       TEXT    NOT NULL CHECK (category IN (
-                             'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM'
+                             'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM','PENALTY'
                          )),
           note           TEXT,
           tx_date        TEXT    NOT NULL,
@@ -134,6 +137,37 @@ class AppDatabase {
       'dividend_yield_bps',
       'ALTER TABLE assets ADD COLUMN dividend_yield_bps INTEGER NOT NULL DEFAULT 0;',
     );
+  }
+
+
+  /// 安全重建 points_ledger 表以支持 'PENALTY' 类别（100% 保留历史积分记录）
+  Future<void> _migrateV4ToV5(Database db) async {
+    await db.transaction((txn) async {
+      await txn.execute('''
+        CREATE TABLE IF NOT EXISTS points_ledger_new (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            child_id       INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+            points_delta   INTEGER NOT NULL,
+            category       TEXT    NOT NULL CHECK (category IN (
+                               'CHORE','HOMEWORK','GOOD_GRADE','TEACHER_PRAISE','OTHER','REDEEM','PENALTY'
+                           )),
+            note           TEXT,
+            tx_date        TEXT    NOT NULL,
+            redeemed_tx_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+            created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
+        );
+      ''');
+      await txn.execute('''
+        INSERT INTO points_ledger_new (id, child_id, points_delta, category, note, tx_date, redeemed_tx_id, created_at)
+        SELECT id, child_id, points_delta, category, note, tx_date, redeemed_tx_id, created_at
+        FROM points_ledger;
+      ''');
+      await txn.execute('DROP TABLE points_ledger;');
+      await txn.execute('ALTER TABLE points_ledger_new RENAME TO points_ledger;');
+      await txn.execute(
+        'CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);',
+      );
+    });
   }
 
   List<String> _splitSqlStatements(String script) {

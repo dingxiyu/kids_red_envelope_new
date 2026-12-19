@@ -567,7 +567,8 @@ class PointsLedgerItem {
   final int? redeemedTxId;
   final String? createdAt;
 
-  bool get isRedeem => category == 'REDEEM' || pointsDelta < 0;
+  bool get isRedeem => category == 'REDEEM';
+  bool get isPenalty => category == 'PENALTY';
 
   String get categoryLabel => categoryLabelOf(category);
 
@@ -583,6 +584,8 @@ class PointsLedgerItem {
         return '老师表扬';
       case 'REDEEM':
         return '兑换现金';
+      case 'PENALTY':
+        return '约定扣分';
       default:
         return '其他';
     }
@@ -600,6 +603,8 @@ class PointsLedgerItem {
         return '🌟';
       case 'REDEEM':
         return '💰';
+      case 'PENALTY':
+        return '🫧';
       default:
         return '✨';
     }

@@ -288,6 +288,39 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     }
   }
 
+  Future<void> _showPenaltyPointsDialog() async {
+    final overviews = widget.familyOverview.childrenOverviews;
+    if (overviews.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    final res = await showDialog<_PenaltyPointsResult>(
+      context: context,
+      builder: (_) => _PenaltyPointsDialog(
+        overviews: overviews,
+        initialChildId: _filterChildId ?? overviews.first.child.id,
+      ),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.deductPenaltyPoints(
+        childId: res.childId,
+        points: res.points,
+        reasonTag: res.reasonTag,
+        note: res.note,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已记录约定扣分 -${res.points} 积分（${res.reasonTag}）')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('扣分失败：$e')));
+    }
+  }
+
   Future<void> _showRedeemPointsDialog() async {
     final overviews = widget.familyOverview.childrenOverviews;
     if (overviews.isEmpty) {
@@ -1013,8 +1046,21 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                       ),
                       onPressed: _showRedeemPointsDialog,
                       icon: const Icon(Icons.redeem_rounded, size: 17),
-                      label: const Text('积分兑换现金'),
+                      label: const Text('兑换现金'),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFA05B52),
+                      backgroundColor: const Color(0xFFFCEEEB),
+                      side: const BorderSide(color: Color(0xFFE7C5BE)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    onPressed: _showPenaltyPointsDialog,
+                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 16),
+                    label: const Text('扣积分'),
                   ),
                 ],
               ),
@@ -2716,6 +2762,180 @@ class _RedeemPointsDialogState extends State<_RedeemPointsDialog> {
             );
           },
           child: const Text('确认兑换并入账'),
+        ),
+      ],
+    );
+  }
+}
+
+
+class _PenaltyPointsResult {
+  const _PenaltyPointsResult({
+    required this.childId,
+    required this.points,
+    required this.reasonTag,
+    this.note,
+  });
+
+  final int childId;
+  final int points;
+  final String reasonTag;
+  final String? note;
+}
+
+class _PenaltyPointsDialog extends StatefulWidget {
+  const _PenaltyPointsDialog({
+    required this.overviews,
+    required this.initialChildId,
+  });
+
+  final List<ChildOverview> overviews;
+  final int initialChildId;
+
+  @override
+  State<_PenaltyPointsDialog> createState() => _PenaltyPointsDialogState();
+}
+
+class _PenaltyPointsDialogState extends State<_PenaltyPointsDialog> {
+  late int _childId;
+  String _reasonTag = '拖延作业';
+  final _penaltyCtrl = TextEditingController(text: '1');
+  final _penaltyNoteCtrl = TextEditingController();
+  String? _error;
+
+  static const _reasons = [
+    '拖延作业',
+    '不按时睡觉',
+    '乱发脾气',
+    '浪费食物',
+    '其他',
+  ];
+
+  ChildOverview get _currentOverview => widget.overviews.firstWhere(
+        (e) => e.child.id == _childId,
+        orElse: () => widget.overviews.first,
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    _childId = widget.initialChildId;
+  }
+
+  @override
+  void dispose() {
+    _penaltyCtrl.dispose();
+    _penaltyNoteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bal = _currentOverview.pointsBalance;
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('约定扣积分'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<int>(
+              value: _childId,
+              decoration: const InputDecoration(labelText: '选择孩子'),
+              items: widget.overviews
+                  .map((ov) => DropdownMenuItem(
+                        value: ov.child.id,
+                        child: Text('${ov.child.avatarEmoji} ${ov.child.name}（可用 ${ov.pointsBalance} 积分）'),
+                      ))
+                  .toList(),
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  _childId = v;
+                  _error = null;
+                });
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '最多可扣 $bal 分（最多扣到 0，不会扣成负数）',
+              style: const TextStyle(fontSize: 11.8, color: Color(0xFFA05B52), fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 10),
+            const Text('常见原因', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _reasons.map((r) {
+                final sel = _reasonTag == r;
+                return ChoiceChip(
+                  label: Text(r),
+                  selected: sel,
+                  selectedColor: const Color(0xFFFCEEEB),
+                  onSelected: (_) => setState(() => _reasonTag = r),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _penaltyCtrl,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setState(() => _error = null),
+              decoration: InputDecoration(
+                labelText: '扣分数值（正整数）',
+                prefixText: '- ',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [1, 2, 5, 10].map((val) {
+                return ActionChip(
+                  label: Text('-$val'),
+                  backgroundColor: const Color(0xFFFCEEEB),
+                  onPressed: () => setState(() {
+                    _penaltyCtrl.text = val.toString();
+                    _error = null;
+                  }),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _penaltyNoteCtrl,
+              decoration: const InputDecoration(hintText: '温和备注（如：下次记得早点睡哦）'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB56B5E)),
+          onPressed: () {
+            final pts = int.tryParse(_penaltyCtrl.text.trim());
+            if (pts == null || pts <= 0) {
+              setState(() => _error = '请输入大于 0 的整数');
+              return;
+            }
+            if (pts > bal) {
+              setState(() => _error = '最多可扣 $bal 分');
+              return;
+            }
+            Navigator.of(context).pop(
+              _PenaltyPointsResult(
+                childId: _childId,
+                points: pts,
+                reasonTag: _reasonTag,
+                note: _penaltyNoteCtrl.text.trim().isEmpty ? null : _penaltyNoteCtrl.text.trim(),
+              ),
+            );
+          },
+          child: const Text('确认扣分'),
         ),
       ],
     );
