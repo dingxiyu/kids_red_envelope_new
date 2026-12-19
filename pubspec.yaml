@@ -1,7 +1,7 @@
 name: kids_red_envelope_app
-description: 压岁钱小金库 V2（多孩账号 · 元宝绘本暖色风格 · 名义持仓确权 · 本地 SQLite）
+description: 压岁钱小金库 V2.2（多孩账号 · 元宝绘本暖色风格 · 名义持仓确权 · JSON备份恢复 · 本地 SQLite）
 publish_to: 'none'
-version: 2.0.0+2
+version: 2.2.0+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -13,6 +13,8 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.5
   intl: ^0.19.0
+  share_plus: ^10.1.4
+  file_picker: ^8.1.7
 
 dev_dependencies:
   flutter_test:

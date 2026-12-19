@@ -1,4 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
@@ -27,6 +32,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   List<LedgerTxItem> _pending = const [];
   List<LedgerTxItem> _confirmed = const [];
   bool _loading = true;
+  bool _busyBackup = false;
 
   @override
   void initState() {
@@ -89,6 +95,143 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     await widget.repository.reverseTransaction(originalTxId: tx.id, reason: reason, operatorName: '家长');
     await widget.onChanged();
     await _loadLists();
+  }
+
+  Future<void> _exportBackup() async {
+    if (_busyBackup) return;
+    setState(() => _busyBackup = true);
+    try {
+      final jsonStr = await widget.repository.exportBackupJson();
+      final now = DateTime.now();
+      final dateTag =
+          '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/xiaojinku_backup_$dateTag.json');
+      await file.writeAsString(jsonStr, encoding: utf8);
+
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'application/json')],
+        subject: '压岁钱小金库备份 ($dateTag)',
+        text: '压岁钱小金库本地账本备份文件，换手机后可在「家长代管台 → 导入备份」中一键恢复。',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导出备份失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _importBackup() async {
+    if (_busyBackup) return;
+    setState(() => _busyBackup = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      final picked = result.files.single;
+      String rawJson;
+      if (picked.bytes != null) {
+        rawJson = utf8.decode(picked.bytes!);
+      } else if (picked.path != null) {
+        rawJson = await File(picked.path!).readAsString(encoding: utf8);
+      } else {
+        throw const FormatException('无法读取所选文件内容');
+      }
+
+      final preview = widget.repository.parseBackupJson(rawJson);
+      if (!mounted) return;
+
+      final exportedText = preview.exportedAt.isEmpty
+          ? '未知时间'
+          : preview.exportedAt.replaceFirst('T', ' ').split('.').first;
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.creamCard,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: const Text('确认覆盖恢复备份？'),
+          content: Text(
+            '备份时间：$exportedText\n'
+            '包含数据：\n'
+            '• 孩子账号：${preview.childrenCount} 个\n'
+            '• 账务流水：${preview.txCount} 条\n'
+            '• 现金/股票/ETF 标的：${preview.assetCount} 个\n'
+            '• 心愿目标：${preview.goalCount} 个\n\n'
+            '恢复将覆盖当前手机上的全部本地数据，并在同一事务内自动重建防硬删双触发器。',
+            style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认恢复'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+
+      await widget.repository.importBackupJson(rawJson);
+      if (!mounted) return;
+      setState(() => _filterChildId = null);
+      await widget.onChanged();
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('备份恢复成功：${preview.childrenCount} 个孩子，${preview.txCount} 条流水'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导入备份失败：$e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyBackup = false);
+    }
+  }
+
+  Future<void> _confirmClearDemoData() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.creamCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Text('清空演示数据？'),
+        content: const Text(
+          '此操作会清空所有示例孩子账号、账户、流水、持仓、估值与心愿记录，仅保留基础亲友标签和人民币（CNY）现金字典。\n\n清空后无法恢复，但防硬删双触发器会自动重建，继续保护后续真实账本。',
+          style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC52824)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.repository.clearDemoData();
+    if (!mounted) return;
+    setState(() => _filterChildId = null);
+    await widget.onChanged();
+    await _loadLists();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已清空演示数据，可点击「添加孩子」开始真实记账')),
+    );
   }
 
   Future<void> _showAddAssetDialog() async {
@@ -194,7 +337,15 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   Future<void> _showTradeOrPriceDialog() async {
     final assets = await widget.repository.listTradableAssets();
     final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
-    if (assets.isEmpty || children.isEmpty || !mounted) return;
+    if (!mounted) return;
+    if (children.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    if (assets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先点击「新增股票/ETF」添加标的')));
+      return;
+    }
 
     var selectedChildId = _filterChildId ?? children.first.id;
     var selectedAssetId = assets.first.id;
@@ -393,38 +544,40 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: const Text('全部孩子'),
-                selected: _filterChildId == null,
-                selectedColor: AppColors.parentSlate,
-                labelStyle: TextStyle(color: _filterChildId == null ? Colors.white : AppColors.inkSlate),
-                onSelected: (_) {
-                  setState(() => _filterChildId = null);
-                  _loadLists();
-                },
-              ),
-              const SizedBox(width: 8),
-              for (final ov in fam.childrenOverviews) ...[
+        if (fam.childrenOverviews.isNotEmpty) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
                 ChoiceChip(
-                  label: Text('${ov.child.avatarEmoji} ${ov.child.name}'),
-                  selected: _filterChildId == ov.child.id,
+                  label: const Text('全部孩子'),
+                  selected: _filterChildId == null,
                   selectedColor: AppColors.parentSlate,
-                  labelStyle: TextStyle(color: _filterChildId == ov.child.id ? Colors.white : AppColors.inkSlate),
+                  labelStyle: TextStyle(color: _filterChildId == null ? Colors.white : AppColors.inkSlate),
                   onSelected: (_) {
-                    setState(() => _filterChildId = ov.child.id);
+                    setState(() => _filterChildId = null);
                     _loadLists();
                   },
                 ),
                 const SizedBox(width: 8),
+                for (final ov in fam.childrenOverviews) ...[
+                  ChoiceChip(
+                    label: Text('${ov.child.avatarEmoji} ${ov.child.name}'),
+                    selected: _filterChildId == ov.child.id,
+                    selectedColor: AppColors.parentSlate,
+                    labelStyle: TextStyle(color: _filterChildId == ov.child.id ? Colors.white : AppColors.inkSlate),
+                    onSelected: (_) {
+                      setState(() => _filterChildId = ov.child.id);
+                      _loadLists();
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
+        ],
         SoftCard(
           color: AppColors.pendingBg,
           child: Column(
@@ -462,33 +615,90 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
             children: [
               const Text('已确认流水 · 只冲正不硬删', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 10),
-              for (var i = 0; i < _confirmed.length; i++) ...[
-                if (i > 0) ...[
-                  const SizedBox(height: 8),
-                  const DashedDivider(),
-                  const SizedBox(height: 8),
+              if (_confirmed.isEmpty)
+                const Text('暂无已确认流水。', style: TextStyle(fontSize: 13, color: AppColors.inkMuted))
+              else
+                for (var i = 0; i < _confirmed.length; i++) ...[
+                  if (i > 0) ...[
+                    const SizedBox(height: 8),
+                    const DashedDivider(),
+                    const SizedBox(height: 8),
+                  ],
+                  _ConfirmedRow(tx: _confirmed[i], onReverse: () => _reverse(_confirmed[i])),
                 ],
-                _ConfirmedRow(tx: _confirmed[i], onReverse: () => _reverse(_confirmed[i])),
-              ],
             ],
           ),
         ),
         const SizedBox(height: 14),
         SoftCard(
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('本地 SQLite 账本备份（只读说明）', style: TextStyle(fontWeight: FontWeight.w600)),
-                    SizedBox(height: 2),
-                    Text('数据全离线保存在 kids_red_envelope_v2.db，后续接入加密导出与 WebDAV。', style: TextStyle(fontSize: 12, color: AppColors.inkMuted)),
-                  ],
-                ),
+              const Text('备份与演示数据', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                '导出全部 9 张本地表为 JSON 备份，换手机后可选择文件一键恢复；恢复与清空均会自动重建防硬删双触发器。',
+                style: TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.4),
               ),
-              const SizedBox(width: 8),
-              StatusBadge(text: '9 表 · 双触发器', bg: AppColors.etfBg, fg: AppColors.etfIcon),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.parentSlate,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      onPressed: _busyBackup ? null : _exportBackup,
+                      icon: const Icon(Icons.upload_file_rounded, size: 18),
+                      label: const Text('导出备份 (JSON)'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.parentSlate,
+                        side: const BorderSide(color: Color(0x552B3A55)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      onPressed: _busyBackup ? null : _importBackup,
+                      icon: const Icon(Icons.download_for_offline_rounded, size: 18),
+                      label: const Text('导入备份'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const DashedDivider(),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('清空演示数据', style: TextStyle(fontWeight: FontWeight.w600)),
+                        SizedBox(height: 2),
+                        Text('保留基础亲友标签与人民币字典，自动重建防硬删双触发器。', style: TextStyle(fontSize: 12, color: AppColors.inkMuted)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFC52824),
+                      side: const BorderSide(color: Color(0x66C52824)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: _busyBackup ? null : _confirmClearDemoData,
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),

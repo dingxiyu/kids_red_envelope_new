@@ -1,10 +1,190 @@
+import 'dart:convert';
+import 'package:sqflite/sqflite.dart';
 import '../models/ledger_models.dart';
 import 'app_database.dart';
 
-/// V2 多孩隔离账本仓库（支持股票/ETF 代码与名称新增与全链路展示）
+/// 备份 JSON 解析预览摘要（用于导入前二次确认）
+class BackupPreview {
+  const BackupPreview({
+    required this.schemaVersion,
+    required this.app,
+    required this.exportedAt,
+    required this.counts,
+    required this.tables,
+  });
+
+  final int schemaVersion;
+  final String app;
+  final String exportedAt;
+  final Map<String, int> counts;
+  final Map<String, List<Map<String, Object?>>> tables;
+
+  int get childrenCount => counts['children'] ?? tables['children']?.length ?? 0;
+  int get txCount => counts['transactions'] ?? tables['transactions']?.length ?? 0;
+  int get assetCount => counts['assets'] ?? tables['assets']?.length ?? 0;
+  int get goalCount => counts['goals'] ?? tables['goals']?.length ?? 0;
+}
+
+/// V2.2 多孩隔离账本仓库（支持清空演示数据、JSON 备份导出与事务安全导入恢复）
 class LedgerRepository {
   LedgerRepository(this._appDb);
   final AppDatabase _appDb;
+
+  /// 外键正序（父表 -> 子表）
+  static const List<String> _backupTableOrder = [
+    'children',
+    'accounts',
+    'assets',
+    'red_envelope_sources',
+    'transactions',
+    'trade_details',
+    'asset_prices',
+    'fx_rates',
+    'goals',
+  ];
+
+  static const int currentBackupSchemaVersion = 1;
+  static const String backupAppId = 'kids_red_envelope';
+
+  Future<void> _dropProtectionTriggers(Transaction txn) async {
+    await txn.execute('DROP TRIGGER IF EXISTS trg_tx_no_hard_delete_confirmed;');
+    await txn.execute('DROP TRIGGER IF EXISTS trg_tx_no_mutate_confirmed;');
+  }
+
+  Future<void> _recreateProtectionTriggers(Transaction txn) async {
+    await txn.execute('''
+      CREATE TRIGGER IF NOT EXISTS trg_tx_no_hard_delete_confirmed
+      BEFORE DELETE ON transactions
+      WHEN OLD.approval_status = 'confirmed'
+      BEGIN
+          SELECT RAISE(ABORT, '已确认流水禁止硬删除，请插入冲正记录(reversal_of_tx_id)');
+      END;
+    ''');
+    await txn.execute('''
+      CREATE TRIGGER IF NOT EXISTS trg_tx_no_mutate_confirmed
+      BEFORE UPDATE OF amount_minor, currency, account_id, child_id, tx_type, tx_date, approval_status ON transactions
+      WHEN OLD.approval_status = 'confirmed'
+      BEGIN
+          SELECT RAISE(ABORT, '已确认流水核心账务字段不可修改，请插入冲正记录');
+      END;
+    ''');
+  }
+
+  /// 导出全部 9 张表为版本化 JSON 字符串
+  Future<String> exportBackupJson() async {
+    final db = await _appDb.database;
+    final tables = <String, List<Map<String, Object?>>>{};
+    final counts = <String, int>{};
+
+    for (final table in _backupTableOrder) {
+      final rows = await db.query(table, orderBy: 'id ASC');
+      tables[table] = rows;
+      counts[table] = rows.length;
+    }
+
+    final payload = <String, Object?>{
+      'schema_version': currentBackupSchemaVersion,
+      'app': backupAppId,
+      'exported_at': DateTime.now().toIso8601String(),
+      'counts': counts,
+      'tables': tables,
+    };
+
+    return const JsonEncoder.withIndent('  ').convert(payload);
+  }
+
+  /// 校验并解析备份 JSON，返回摘要用于 UI 二次确认
+  BackupPreview parseBackupJson(String rawJson) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(rawJson);
+    } on FormatException {
+      throw const FormatException('备份文件不是有效的 JSON 格式');
+    }
+
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('备份文件结构错误：根节点必须是 JSON 对象');
+    }
+
+    final rawTables = decoded['tables'];
+    if (rawTables is! Map<String, dynamic>) {
+      throw const FormatException('备份文件缺少 tables 数据块');
+    }
+
+    final parsedTables = <String, List<Map<String, Object?>>>{};
+    final counts = <String, int>{};
+    for (final table in _backupTableOrder) {
+      if (!rawTables.containsKey(table)) {
+        throw FormatException('备份文件缺少核心表：$table');
+      }
+      final rawRows = rawTables[table];
+      if (rawRows is! List) {
+        throw FormatException('备份表 $table 格式错误，应为数组');
+      }
+      final rows = <Map<String, Object?>>[];
+      for (final item in rawRows) {
+        if (item is! Map) {
+          throw FormatException('备份表 $table 中存在非对象记录');
+        }
+        rows.add(Map<String, Object?>.from(item));
+      }
+      parsedTables[table] = rows;
+      counts[table] = rows.length;
+    }
+
+    final rawSchemaVersion = decoded['schema_version'];
+    final schemaVersion = rawSchemaVersion is int
+        ? rawSchemaVersion
+        : (rawSchemaVersion is num ? rawSchemaVersion.toInt() : 1);
+    final app = decoded['app']?.toString() ?? backupAppId;
+    final exportedAt = decoded['exported_at']?.toString() ?? '';
+
+    return BackupPreview(
+      schemaVersion: schemaVersion,
+      app: app,
+      exportedAt: exportedAt,
+      counts: counts,
+      tables: parsedTables,
+    );
+  }
+
+  /// 在单个 SQLite 事务内恢复备份：移除触发器 -> 逆序清空 -> 正序原样插入（保留所有原始 ID）-> 重建触发器
+  Future<BackupPreview> importBackupJson(String rawJson) async {
+    final preview = parseBackupJson(rawJson);
+    final db = await _appDb.database;
+
+    await db.transaction((txn) async {
+      // 1. 移除防硬删双触发器
+      await _dropProtectionTriggers(txn);
+
+      // 2. 按外键逆序清空 9 张表
+      for (final table in _backupTableOrder.reversed) {
+        await txn.delete(table);
+      }
+
+      // 3. 按外键正序原样插入，保留原始 id 与关联关系
+      for (final table in _backupTableOrder) {
+        var rows = preview.tables[table] ?? const [];
+        if (rows.isEmpty) continue;
+
+        if (table == 'transactions') {
+          // 自引用外键 reversal_of_tx_id：先插入非冲正流水，再插入冲正单，确保引用存在
+          final normalRows = rows.where((r) => r['reversal_of_tx_id'] == null).toList();
+          final reversalRows = rows.where((r) => r['reversal_of_tx_id'] != null).toList();
+          rows = [...normalRows, ...reversalRows];
+        }
+
+        for (final row in rows) {
+          await txn.insert(table, row);
+        }
+      }
+
+      // 4. 重建防硬删与防篡改双触发器
+      await _recreateProtectionTriggers(txn);
+    });
+
+    return preview;
+  }
 
   Future<List<ChildProfile>> listChildren() async {
     final db = await _appDb.database;
@@ -40,7 +220,25 @@ class LedgerRepository {
     });
   }
 
-  /// 新增股票 / ETF 标的（代码 + 名称 + 市场 + 币种）
+  /// 清空全部演示数据，保留 CNY 现金字典与基础亲友标签，并在同事务内重建防硬删双触发器
+  Future<void> clearDemoData() async {
+    final db = await _appDb.database;
+    await db.transaction((txn) async {
+      await _dropProtectionTriggers(txn);
+
+      await txn.delete('trade_details');
+      await txn.delete('transactions');
+      await txn.delete('goals');
+      await txn.delete('asset_prices');
+      await txn.delete('fx_rates');
+      await txn.delete('accounts');
+      await txn.delete('children');
+      await txn.execute("DELETE FROM assets WHERE NOT (asset_type = 'CASH' AND symbol = 'CNY');");
+
+      await _recreateProtectionTriggers(txn);
+    });
+  }
+
   Future<int> addAsset({
     required String symbol,
     required String name,
@@ -57,9 +255,7 @@ class LedgerRepository {
       whereArgs: [market, normSymbol],
       limit: 1,
     );
-    if (existing.isNotEmpty) {
-      return existing.first['id'] as int;
-    }
+    if (existing.isNotEmpty) return existing.first['id'] as int;
     return db.insert('assets', {
       'symbol': normSymbol,
       'name': normName,
@@ -99,6 +295,18 @@ class LedgerRepository {
     return rows.map(SourceTag.fromMap).toList();
   }
 
+  Future<int?> _findCashAssetId(String currency) async {
+    final db = await _appDb.database;
+    final rows = await db.query(
+      'assets',
+      columns: ['id'],
+      where: "asset_type = 'CASH' AND symbol = ?",
+      whereArgs: [currency],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['id'] as int;
+  }
+
   Future<int> recordRedEnvelope({
     required int childId,
     required int accountId,
@@ -110,12 +318,13 @@ class LedgerRepository {
     String currency = 'CNY',
   }) async {
     final db = await _appDb.database;
+    final cashAssetId = await _findCashAssetId(currency);
     final now = DateTime.now();
     final signed = txType == 'EXPENSE' ? -amountMinor.abs() : amountMinor.abs();
     return db.insert('transactions', {
       'child_id': childId,
       'account_id': accountId,
-      'asset_id': 1,
+      'asset_id': cashAssetId,
       'source_id': sourceId,
       'tx_type': txType,
       'amount_minor': signed,

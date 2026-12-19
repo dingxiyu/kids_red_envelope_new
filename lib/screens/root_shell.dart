@@ -3,13 +3,14 @@ import '../data/app_database.dart';
 import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
+import '../widgets/warm_cards.dart';
 import 'garden_screen.dart';
 import 'home_screen.dart';
 import 'parent_desk_screen.dart';
 import 'record_sheet.dart';
 import 'wishes_screen.dart';
 
-/// 主壳：64px 高圆角阴影底部标签栏 + 中间凸起圆角方形悬浮 `+` 按钮
+/// 主壳：64px 高圆角阴影底部标签栏 + 中间凸起圆角方形悬浮 `+` 按钮 + 空状态保护
 class RootShell extends StatefulWidget {
   const RootShell({super.key});
 
@@ -37,8 +38,11 @@ class _RootShellState extends State<RootShell> {
       setState(() {
         _family = fam;
         _error = null;
-        if (_activeChildId == null && fam.childrenOverviews.isNotEmpty) {
-          _activeChildId = fam.childrenOverviews.first.child.id;
+        if (fam.childrenOverviews.isEmpty) {
+          _activeChildId = null;
+        } else {
+          final exists = fam.childrenOverviews.any((e) => e.child.id == _activeChildId);
+          if (!exists) _activeChildId = fam.childrenOverviews.first.child.id;
         }
       });
     } catch (e) {
@@ -49,7 +53,13 @@ class _RootShellState extends State<RootShell> {
 
   void _openRecordSheet() {
     final fam = _family;
-    if (fam == null || fam.childrenOverviews.isEmpty) return;
+    if (fam == null || fam.childrenOverviews.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先添加一个孩子账号，再开始记红包吧')),
+      );
+      setState(() => _tabIndex = 3);
+      return;
+    }
     final children = fam.childrenOverviews.map((e) => e.child).toList();
     showModalBottomSheet<void>(
       context: context,
@@ -169,6 +179,52 @@ class _RootShellState extends State<RootShell> {
     nameCtrl.dispose();
   }
 
+  Widget _buildEmptyState(String title, String subtitle) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 110),
+        child: SoftCard(
+          radius: 24,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: AppColors.cashBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Icon(Icons.savings_rounded, size: 30, color: AppColors.cashIcon),
+              ),
+              const SizedBox(height: 14),
+              Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
+              const SizedBox(height: 6),
+              Text(subtitle, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted, height: 1.45)),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.coralStart,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                onPressed: _showAddChildDialog,
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                label: const Text('添加第一个孩子'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => setState(() => _tabIndex = 3),
+                child: const Text('前往家长代管台', style: TextStyle(color: AppColors.inkMuted)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
@@ -179,28 +235,44 @@ class _RootShellState extends State<RootShell> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final children = fam.childrenOverviews.map((e) => e.child).toList();
-    final currentOv = fam.childrenOverviews.firstWhere(
-      (e) => e.child.id == _activeChildId,
-      orElse: () => fam.childrenOverviews.first,
-    );
+    final hasChildren = fam.childrenOverviews.isNotEmpty;
+    final List<Widget> pages;
 
-    final pages = [
-      HomeScreen(
-        children: children,
-        overview: currentOv,
-        onSelectChild: (id) => setState(() => _activeChildId = id),
-        onAddChild: _showAddChildDialog,
-      ),
-      GardenScreen(overview: currentOv),
-      WishesScreen(repository: _repo, overview: currentOv, onChanged: _reload),
-      ParentDeskScreen(
-        repository: _repo,
-        familyOverview: fam,
-        onChanged: _reload,
-        onAddChild: _showAddChildDialog,
-      ),
-    ];
+    if (!hasChildren) {
+      pages = [
+        _buildEmptyState('小金库已清空，准备就绪', '基础亲友标签与人民币现金字典已保留，先添加一个孩子账号开启真实记账吧。'),
+        _buildEmptyState('还没有投资花园', '添加孩子账号后，可在家长代管台录入名义持仓的股票或 ETF 代码与名称。'),
+        _buildEmptyState('还没有心愿罐', '添加孩子账号后，可以和宝贝一起种下第一个储蓄心愿。'),
+        ParentDeskScreen(
+          repository: _repo,
+          familyOverview: fam,
+          onChanged: _reload,
+          onAddChild: _showAddChildDialog,
+        ),
+      ];
+    } else {
+      final children = fam.childrenOverviews.map((e) => e.child).toList();
+      final currentOv = fam.childrenOverviews.firstWhere(
+        (e) => e.child.id == _activeChildId,
+        orElse: () => fam.childrenOverviews.first,
+      );
+      pages = [
+        HomeScreen(
+          children: children,
+          overview: currentOv,
+          onSelectChild: (id) => setState(() => _activeChildId = id),
+          onAddChild: _showAddChildDialog,
+        ),
+        GardenScreen(overview: currentOv),
+        WishesScreen(repository: _repo, overview: currentOv, onChanged: _reload),
+        ParentDeskScreen(
+          repository: _repo,
+          familyOverview: fam,
+          onChanged: _reload,
+          onAddChild: _showAddChildDialog,
+        ),
+      ];
+    }
 
     return Scaffold(
       extendBody: true,
@@ -263,7 +335,6 @@ class _CustomBottomBar extends StatelessWidget {
               ],
             ),
           ),
-          // 中间独立凸起圆角方形悬浮 `+` 按钮
           Positioned(
             bottom: 20 + bottomPad,
             child: GestureDetector(
