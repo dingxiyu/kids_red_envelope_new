@@ -76,11 +76,16 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     );
     if (reason == null || !mounted) return;
 
-    await widget.repository.reverseTransaction(originalTxId: tx.id, reason: reason, operatorName: '家长');
-    if (!mounted) return;
-    await widget.onChanged();
-    if (!mounted) return;
-    await _loadLists();
+    try {
+      await widget.repository.reverseTransaction(originalTxId: tx.id, reason: reason, operatorName: '家长');
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('冲正失败：$e')));
+    }
   }
 
   Future<void> _confirmDeleteChild() async {
@@ -115,6 +120,118 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('删除孩子失败：$e')),
       );
+    }
+  }
+
+  Future<void> _showAddLiabilityDialog() async {
+    final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    if (children.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    final res = await showDialog<_AddLiabilityResult>(
+      context: context,
+      builder: (_) => _AddLiabilityDialog(
+        children: children,
+        initialChildId: _filterChildId ?? children.first.id,
+      ),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.addLiability(
+        childId: res.childId,
+        title: res.title,
+        principalMinor: res.principalMinor,
+        note: res.note,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已记小借条：${res.title}')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('记借条失败：$e')));
+    }
+  }
+
+  Future<void> _showRepayDialog(LiabilityItem item, String childName) async {
+    final res = await showDialog<_RepayLiabilityResult>(
+      context: context,
+      builder: (_) => _RepayLiabilityDialog(item: item, childName: childName),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.repayLiability(
+        liabilityId: item.id,
+        repayMinor: res.repayMinor,
+        deductCash: res.deductCash,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已记录还款 ${MoneyMath.formatMinor(res.repayMinor)}${res.deductCash ? '（已从现金扣除）' : '（仅标记已还）'}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('还款失败：$e')));
+    }
+  }
+
+  Future<void> _showSavingsMatchDialog() async {
+    final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
+    if (children.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加孩子账号')));
+      return;
+    }
+    final res = await showDialog<_SavingsMatchResult>(
+      context: context,
+      builder: (_) => _SavingsMatchDialog(
+        children: children,
+        initialChildId: _filterChildId ?? children.first.id,
+      ),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.recordSavingsMatch(
+        childId: res.childId,
+        amountMinor: res.amountMinor,
+        note: res.note,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已发放储蓄匹配金 ${MoneyMath.formatMinor(res.amountMinor)}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('发放失败：$e')));
+    }
+  }
+
+  Future<void> _showFxSettingsDialog() async {
+    final res = await showDialog<_FxSettingsResult>(
+      context: context,
+      builder: (_) => _FxSettingsDialog(currentRates: widget.familyOverview.fxRates),
+    );
+    if (res == null || !mounted) return;
+    try {
+      await widget.repository.upsertFxRate(baseCurrency: 'HKD', rateScaled: res.hkdRateScaled);
+      await widget.repository.upsertFxRate(baseCurrency: 'USD', rateScaled: res.usdRateScaled);
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已更新汇率，净资产已重新折算')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('更新汇率失败：$e')));
     }
   }
 
@@ -180,13 +297,14 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           title: const Text('确认覆盖恢复备份？'),
           content: Text(
-            '备份时间：$exportedText\n'
+            '备份时间：$exportedText（v${preview.schemaVersion}）\n'
             '包含数据：\n'
             '• 孩子账号：${preview.childrenCount} 个\n'
             '• 账务流水：${preview.txCount} 条\n'
             '• 现金/股票/ETF 标的：${preview.assetCount} 个\n'
-            '• 心愿目标：${preview.goalCount} 个\n\n'
-            '恢复将覆盖当前手机上的全部本地数据，并在同一事务内自动重建防硬删双触发器。',
+            '• 心愿目标：${preview.goalCount} 个\n'
+            '• 小借条：${preview.liabilityCount} 张\n\n'
+            '恢复将覆盖当前手机上的全部本地数据，兼容导入旧版 9 表备份，并自动重建防硬删双触发器。',
             style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
           ),
           actions: [
@@ -231,7 +349,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Text('清空演示数据？'),
         content: const Text(
-          '此操作会清空所有示例孩子账号、账户、流水、持仓、估值与心愿记录，仅保留基础亲友标签和人民币（CNY）现金字典。\n\n清空后无法恢复，但防硬删双触发器会自动重建，继续保护后续真实账本。',
+          '此操作会清空所有示例孩子账号、账户、流水、持仓、估值、心愿与小借条记录，仅保留基础亲友标签和人民币（CNY）现金字典。\n\n清空后无法恢复，但防硬删双触发器会自动重建，继续保护后续真实账本。',
           style: TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSlate),
         ),
         actions: [
@@ -282,6 +400,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
       assetType: result.assetType,
       market: result.market,
       currency: result.currency,
+      thesisNote: result.thesisNote,
       childId: result.childId,
       qtyScaled: result.qtyScaled,
       costPriceScaled: result.costPriceScaled,
@@ -376,11 +495,19 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   @override
   Widget build(BuildContext context) {
     final fam = widget.familyOverview;
-    final filteredTotal = _filterChildId == null
-        ? fam.totalFamilyAssetsMinor
-        : fam.childrenOverviews
-            .where((e) => e.child.id == _filterChildId)
-            .fold<int>(0, (s, e) => s + e.totalAssetsMinor);
+    final filteredOverviews = _filterChildId == null
+        ? fam.childrenOverviews
+        : fam.childrenOverviews.where((e) => e.child.id == _filterChildId).toList();
+    final filteredAssets = filteredOverviews.fold<int>(0, (s, e) => s + e.totalAssetsMinor);
+    final filteredLiab = filteredOverviews.fold<int>(0, (s, e) => s + e.liabilitiesMinor);
+    final filteredNet = filteredAssets - filteredLiab;
+
+    final visibleLiabilities = <({String childName, LiabilityItem item})>[];
+    for (final ov in filteredOverviews) {
+      for (final l in ov.activeLiabilities) {
+        visibleLiabilities.add((childName: ov.child.name, item: l));
+      }
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
@@ -400,7 +527,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    _filterChildId == null ? '家庭代管总资产' : '当前筛选孩子资产',
+                    _filterChildId == null ? '家庭代管净资产' : '当前筛选孩子净资产',
                     style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 13),
                   ),
                   Text(
@@ -411,8 +538,13 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                MoneyMath.formatMinor(filteredTotal),
+                MoneyMath.formatMinor(filteredNet),
                 style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '总资产 ${MoneyMath.formatMinor(filteredAssets)}  −  负债 ${MoneyMath.formatMinor(filteredLiab)}',
+                style: const TextStyle(color: Color(0xCCFFF9F2), fontSize: 12),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -438,6 +570,26 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                     onPressed: _showAddAssetDialog,
                     icon: const Icon(Icons.add_chart_rounded, size: 16),
                     label: const Text('新增股票/ETF'),
+                  ),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0x28FFFFFF),
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _showAddLiabilityDialog,
+                    icon: const Icon(Icons.receipt_long_rounded, size: 16),
+                    label: const Text('记小借条'),
+                  ),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0x28FFFFFF),
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _showSavingsMatchDialog,
+                    icon: const Icon(Icons.card_giftcard_rounded, size: 16),
+                    label: const Text('储蓄匹配金'),
                   ),
                   FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
@@ -504,6 +656,65 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           ),
           const SizedBox(height: 12),
         ],
+        // 小借条管理卡
+        SoftCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('小借条 / 预支（${visibleLiabilities.length}）', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                  TextButton.icon(
+                    onPressed: _showAddLiabilityDialog,
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('记小借条'),
+                  ),
+                ],
+              ),
+              if (visibleLiabilities.isEmpty)
+                const Text('目前没有未还清的小借条，信用满分！', style: TextStyle(fontSize: 13, color: AppColors.inkMuted))
+              else
+                for (var i = 0; i < visibleLiabilities.length; i++) ...[
+                  if (i > 0) ...[
+                    const SizedBox(height: 8),
+                    const DashedDivider(),
+                    const SizedBox(height: 8),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                StatusBadge(text: visibleLiabilities[i].childName, bg: AppColors.pendingBg, fg: AppColors.pendingInk),
+                                Text(visibleLiabilities[i].item.title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '已还 ${MoneyMath.formatMinor(visibleLiabilities[i].item.repaidMinor)} / ${MoneyMath.formatMinor(visibleLiabilities[i].item.principalMinor)} · 剩 ${MoneyMath.formatMinor(visibleLiabilities[i].item.remainingMinor)}',
+                              style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.tonal(
+                        style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () => _showRepayDialog(visibleLiabilities[i].item, visibleLiabilities[i].childName),
+                        child: const Text('记录还款'),
+                      ),
+                    ],
+                  ),
+                ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         SoftCard(
           color: AppColors.pendingBg,
           child: Column(
@@ -556,6 +767,36 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        // 汇率设置卡
+        SoftCard(
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('多币种汇率设置', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(
+                      fam.fxRates.map((f) => '1 ${f.baseCurrency} = ${MoneyMath.formatFxRate(f.rateScaled)} CNY').join('  ·  '),
+                      style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.parentSlate,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: _showFxSettingsDialog,
+                icon: const Icon(Icons.currency_exchange_rounded, size: 16),
+                label: const Text('调整'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         SoftCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -563,7 +804,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
               const Text('备份与演示数据', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               const Text(
-                '导出全部 9 张本地表为 JSON 备份，换手机后可选择文件一键恢复；恢复与清空均会自动重建防硬删双触发器。',
+                '导出全部 10 张本地表为 JSON 备份，换手机后可一键恢复（兼容旧版 9 表备份）；恢复与清空均会自动重建防硬删双触发器。',
                 style: TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.4),
               ),
               const SizedBox(height: 12),
@@ -633,7 +874,348 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
   }
 }
 
-/// 独立 StatefulWidget 管理冲正原因输入框，避免退场动画期间 Controller 被提前 dispose
+class _AddLiabilityResult {
+  const _AddLiabilityResult({
+    required this.childId,
+    required this.title,
+    required this.principalMinor,
+    this.note,
+  });
+
+  final int childId;
+  final String title;
+  final int principalMinor;
+  final String? note;
+}
+
+class _AddLiabilityDialog extends StatefulWidget {
+  const _AddLiabilityDialog({required this.children, required this.initialChildId});
+
+  final List<ChildProfile> children;
+  final int initialChildId;
+
+  @override
+  State<_AddLiabilityDialog> createState() => _AddLiabilityDialogState();
+}
+
+class _AddLiabilityDialogState extends State<_AddLiabilityDialog> {
+  final _titleCtrl = TextEditingController();
+  final _amountCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  late int _childId;
+
+  @override
+  void initState() {
+    super.initState();
+    _childId = widget.initialChildId;
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _amountCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('记小借条 / 预支'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<int>(
+              key: ValueKey('liab_child_$_childId'),
+              value: _childId,
+              decoration: const InputDecoration(labelText: '归属孩子'),
+              items: widget.children.map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}'))).toList(),
+              onChanged: (v) => setState(() => _childId = v ?? _childId),
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: _titleCtrl, decoration: const InputDecoration(labelText: '事项（如：向爸妈预支乐高）')),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: '预支金额（元）'),
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: _noteCtrl, decoration: const InputDecoration(labelText: '约定备注（可选）')),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final title = _titleCtrl.text.trim();
+            final amt = MoneyMath.parseMajorToMinor(_amountCtrl.text);
+            if (title.isEmpty || amt == null || amt <= 0) {
+              Navigator.of(context).pop();
+              return;
+            }
+            Navigator.of(context).pop(_AddLiabilityResult(childId: _childId, title: title, principalMinor: amt, note: _noteCtrl.text.trim()));
+          },
+          child: const Text('保存借条'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RepayLiabilityResult {
+  const _RepayLiabilityResult({required this.repayMinor, required this.deductCash});
+
+  final int repayMinor;
+  final bool deductCash;
+}
+
+class _RepayLiabilityDialog extends StatefulWidget {
+  const _RepayLiabilityDialog({required this.item, required this.childName});
+
+  final LiabilityItem item;
+  final String childName;
+
+  @override
+  State<_RepayLiabilityDialog> createState() => _RepayLiabilityDialogState();
+}
+
+class _RepayLiabilityDialogState extends State<_RepayLiabilityDialog> {
+  late final TextEditingController _amountCtrl;
+  bool _deductCash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountCtrl = TextEditingController(text: (widget.item.remainingMinor / 100).toStringAsFixed(2));
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: Text('记录还款 · ${widget.childName}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${widget.item.title}（待还 ${MoneyMath.formatMinor(widget.item.remainingMinor)}）', style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _amountCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: '本次还款金额（元）'),
+          ),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('从孩子现金账户扣除', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+            subtitle: Text(_deductCash ? '开启：记一笔还款支出，现金真实减少' : '关闭：仅标记借条已还，不扣现金', style: const TextStyle(fontSize: 11.5)),
+            value: _deductCash,
+            activeColor: AppColors.coralStart,
+            onChanged: (v) => setState(() => _deductCash = v),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final amt = MoneyMath.parseMajorToMinor(_amountCtrl.text);
+            if (amt == null || amt <= 0) {
+              Navigator.of(context).pop();
+              return;
+            }
+            Navigator.of(context).pop(_RepayLiabilityResult(repayMinor: amt, deductCash: _deductCash));
+          },
+          child: const Text('确认还款'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SavingsMatchResult {
+  const _SavingsMatchResult({required this.childId, required this.amountMinor, this.note});
+
+  final int childId;
+  final int amountMinor;
+  final String? note;
+}
+
+class _SavingsMatchDialog extends StatefulWidget {
+  const _SavingsMatchDialog({required this.children, required this.initialChildId});
+
+  final List<ChildProfile> children;
+  final int initialChildId;
+
+  @override
+  State<_SavingsMatchDialog> createState() => _SavingsMatchDialogState();
+}
+
+class _SavingsMatchDialogState extends State<_SavingsMatchDialog> {
+  final _amountCtrl = TextEditingController(text: '50');
+  final _noteCtrl = TextEditingController(text: '坚持储蓄 10% 鼓励');
+  late int _childId;
+
+  @override
+  void initState() {
+    super.initState();
+    _childId = widget.initialChildId;
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('发放储蓄 / 定投匹配金'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<int>(
+              key: ValueKey('match_child_$_childId'),
+              value: _childId,
+              decoration: const InputDecoration(labelText: '奖励给哪个孩子'),
+              items: widget.children.map((c) => DropdownMenuItem(value: c.id, child: Text('${c.avatarEmoji} ${c.name}'))).toList(),
+              onChanged: (v) => setState(() => _childId = v ?? _childId),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: '匹配金金额（元）'),
+            ),
+            const SizedBox(height: 8),
+            TextField(controller: _noteCtrl, decoration: const InputDecoration(labelText: '鼓励说明')),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.growTeal),
+          onPressed: () {
+            final amt = MoneyMath.parseMajorToMinor(_amountCtrl.text);
+            if (amt == null || amt <= 0) {
+              Navigator.of(context).pop();
+              return;
+            }
+            Navigator.of(context).pop(_SavingsMatchResult(childId: _childId, amountMinor: amt, note: _noteCtrl.text.trim()));
+          },
+          child: const Text('确认发放'),
+        ),
+      ],
+    );
+  }
+}
+
+class _FxSettingsResult {
+  const _FxSettingsResult({required this.hkdRateScaled, required this.usdRateScaled});
+
+  final int hkdRateScaled;
+  final int usdRateScaled;
+}
+
+class _FxSettingsDialog extends StatefulWidget {
+  const _FxSettingsDialog({required this.currentRates});
+
+  final List<FxRateInfo> currentRates;
+
+  @override
+  State<_FxSettingsDialog> createState() => _FxSettingsDialogState();
+}
+
+class _FxSettingsDialogState extends State<_FxSettingsDialog> {
+  late final TextEditingController _hkdCtrl;
+  late final TextEditingController _usdCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final hkd = widget.currentRates.firstWhere(
+      (f) => f.baseCurrency == 'HKD',
+      orElse: () => const FxRateInfo(baseCurrency: 'HKD', quoteCurrency: 'CNY', rateScaled: 920000, rateDate: ''),
+    );
+    final usd = widget.currentRates.firstWhere(
+      (f) => f.baseCurrency == 'USD',
+      orElse: () => const FxRateInfo(baseCurrency: 'USD', quoteCurrency: 'CNY', rateScaled: 7200000, rateDate: ''),
+    );
+    _hkdCtrl = TextEditingController(text: MoneyMath.formatFxRate(hkd.rateScaled));
+    _usdCtrl = TextEditingController(text: MoneyMath.formatFxRate(usd.rateScaled));
+  }
+
+  @override
+  void dispose() {
+    _hkdCtrl.dispose();
+    _usdCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('多币种汇率设置'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _hkdCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: '1 HKD 兑换 CNY'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _usdCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: '1 USD 兑换 CNY'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.parentSlate),
+          onPressed: () {
+            final hkd = MoneyMath.parseFxRateScaled(_hkdCtrl.text);
+            final usd = MoneyMath.parseFxRateScaled(_usdCtrl.text);
+            if (hkd == null || usd == null) {
+              Navigator.of(context).pop();
+              return;
+            }
+            Navigator.of(context).pop(_FxSettingsResult(hkdRateScaled: hkd, usdRateScaled: usd));
+          },
+          child: const Text('保存并重算'),
+        ),
+      ],
+    );
+  }
+}
+
 class _ReverseTxDialog extends StatefulWidget {
   const _ReverseTxDialog({required this.tx});
 
@@ -727,7 +1309,7 @@ class _DeleteChildDialogState extends State<_DeleteChildDialog> {
             const SizedBox(height: 12),
           ],
           Text(
-            '此操作将永久删除「${target.avatarEmoji} ${target.name}」名下的全部账户、流水、持仓与心愿目标；其他孩子、亲友标签和公共股票/ETF 字典完全不受影响。\n\n操作不可恢复，删除后会自动重建防硬删双触发器继续保护其余账本。',
+            '此操作将永久删除「${target.avatarEmoji} ${target.name}」名下的全部账户、流水、持仓、心愿与小借条；其他孩子、亲友标签和公共股票/ETF 字典完全不受影响。\n\n操作不可恢复，删除后会自动重建防硬删双触发器继续保护其余账本。',
             style: const TextStyle(fontSize: 13.5, height: 1.5, color: AppColors.inkSlate),
           ),
         ],
@@ -751,6 +1333,7 @@ class _AddAssetResult {
     required this.assetType,
     required this.market,
     required this.currency,
+    this.thesisNote,
     this.childId,
     this.qtyScaled,
     this.costPriceScaled,
@@ -764,6 +1347,7 @@ class _AddAssetResult {
   final String assetType;
   final String market;
   final String currency;
+  final String? thesisNote;
   final int? childId;
   final int? qtyScaled;
   final int? costPriceScaled;
@@ -788,6 +1372,7 @@ class _AddAssetDialog extends StatefulWidget {
 class _AddAssetDialogState extends State<_AddAssetDialog> {
   final _symbolCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
+  final _thesisCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController();
   final _costCtrl = TextEditingController();
   final _currentPriceCtrl = TextEditingController();
@@ -811,6 +1396,7 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
   void dispose() {
     _symbolCtrl.dispose();
     _nameCtrl.dispose();
+    _thesisCtrl.dispose();
     _qtyCtrl.dispose();
     _costCtrl.dispose();
     _currentPriceCtrl.dispose();
@@ -847,6 +1433,11 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
             TextField(
               controller: _nameCtrl,
               decoration: const InputDecoration(labelText: '名称（如 沪深300ETF / 苹果）'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _thesisCtrl,
+              decoration: const InputDecoration(labelText: '一句话买入理由（给孩子看的）'),
             ),
             const SizedBox(height: 8),
             Row(
@@ -986,6 +1577,7 @@ class _AddAssetDialogState extends State<_AddAssetDialog> {
                 assetType: _assetType,
                 market: _market,
                 currency: _currency,
+                thesisNote: _thesisCtrl.text.trim(),
                 childId: (_withInitialPosition && qtyScaled != null && qtyScaled > 0 && costScaled != null)
                     ? _selectedChildId
                     : null,

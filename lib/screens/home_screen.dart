@@ -20,6 +20,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final daysLeft = overview.child.daysUntilHandover();
+    final hasDebt = overview.liabilitiesMinor > 0;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
@@ -73,7 +74,7 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
-        // 暖橙→珊瑚红渐变主卡（24px圆角）
+        // 暖橙→珊瑚红渐变主卡：清晰展示 净资产 = 资产 - 负债
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(22),
@@ -89,7 +90,7 @@ class HomeScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '${overview.child.avatarEmoji} ${overview.child.name}的小金库',
+                    '${overview.child.avatarEmoji} ${overview.child.name}的净资产',
                     style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
                   ),
                   Container(
@@ -109,7 +110,7 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                MoneyMath.formatMinor(overview.totalAssetsMinor),
+                MoneyMath.formatMinor(overview.netAssetsMinor),
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 34,
@@ -117,10 +118,42 @@ class HomeScreen extends StatelessWidget {
                   letterSpacing: -0.6,
                 ),
               ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0x2EFFFFFF),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '总资产 ${MoneyMath.formatMinor(overview.totalAssetsMinor)}',
+                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: hasDebt ? const Color(0x45FFF9F2) : const Color(0x2EFFFFFF),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      hasDebt
+                          ? '小借条 -${MoneyMath.formatMinor(overview.liabilitiesMinor)}'
+                          : '0 负债，真棒！',
+                      style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 6),
               Text(
-                '交接日 ${overview.child.handoverDate ?? '未设置'} · 含名义持仓收盘估值',
-                style: const TextStyle(color: Color(0xE0FFFFFF), fontSize: 12),
+                '净资产 = 资产 − 负债 · 交接日 ${overview.child.handoverDate ?? '未设置'}',
+                style: const TextStyle(color: Color(0xE0FFFFFF), fontSize: 11.5),
               ),
             ],
           ),
@@ -160,8 +193,55 @@ class HomeScreen extends StatelessWidget {
             ),
           ],
         ),
+        if (overview.activeLiabilities.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SoftCard(
+            color: AppColors.pendingBg,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.receipt_long_rounded, size: 18, color: AppColors.pendingInk),
+                    const SizedBox(width: 6),
+                    Text(
+                      '负债小口袋（${overview.activeLiabilities.length} 张小借条）',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.pendingInk),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '-${MoneyMath.formatMinor(overview.liabilitiesMinor)}',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.pendingInk),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (final l in overview.activeLiabilities) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${l.title}（已还 ${MoneyMath.formatMinor(l.repaidMinor)} / ${MoneyMath.formatMinor(l.principalMinor)}）',
+                          style: const TextStyle(fontSize: 12.5, color: AppColors.inkSlate),
+                        ),
+                      ),
+                      Text(
+                        '剩 ${MoneyMath.formatMinor(l.remainingMinor)}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.pendingInk),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  GrowthProgressBar(progress: l.progress, height: 6),
+                  const SizedBox(height: 6),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
-        // 最近流水（虚线分隔 + 来源胶囊 + 状态小徽章）
+        // 最近流水
         SoftCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

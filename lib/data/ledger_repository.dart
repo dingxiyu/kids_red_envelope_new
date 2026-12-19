@@ -23,9 +23,10 @@ class BackupPreview {
   int get txCount => counts['transactions'] ?? tables['transactions']?.length ?? 0;
   int get assetCount => counts['assets'] ?? tables['assets']?.length ?? 0;
   int get goalCount => counts['goals'] ?? tables['goals']?.length ?? 0;
+  int get liabilityCount => counts['liabilities'] ?? tables['liabilities']?.length ?? 0;
 }
 
-/// V2.4 多孩隔离账本仓库（支持删除单孩、期初/赠与持仓不扣现金、清空演示数据、JSON 备份导出导入）
+/// V2.5 多孩隔离账本仓库（10 表、负债与净资产、小股东买入理由、储蓄匹配金、汇率折算、兼容 V2.4 旧备份）
 class LedgerRepository {
   LedgerRepository(this._appDb);
   final AppDatabase _appDb;
@@ -41,9 +42,13 @@ class LedgerRepository {
     'asset_prices',
     'fx_rates',
     'goals',
+    'liabilities',
   ];
 
-  static const int currentBackupSchemaVersion = 1;
+  /// 必需的核心表（liabilities 为 V2.5 新增，导入 V2.4 旧 9 表备份时允许缺失并视为空数组）
+  static const Set<String> _optionalBackupTables = {'liabilities'};
+
+  static const int currentBackupSchemaVersion = 2;
   static const String backupAppId = 'kids_red_envelope';
 
   Future<void> _dropProtectionTriggers(Transaction txn) async {
@@ -70,7 +75,7 @@ class LedgerRepository {
     ''');
   }
 
-  /// 导出全部 9 张表为版本化 JSON 字符串
+  /// 导出全部 10 张表为版本化 JSON 字符串
   Future<String> exportBackupJson() async {
     final db = await _appDb.database;
     final tables = <String, List<Map<String, Object?>>>{};
@@ -93,7 +98,7 @@ class LedgerRepository {
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  /// 校验并解析备份 JSON，返回摘要用于 UI 二次确认
+  /// 校验并解析备份 JSON（兼容 V2.4 的 9 表旧备份：缺失 liabilities 时视为空数组）
   BackupPreview parseBackupJson(String rawJson) {
     final Object? decoded;
     try {
@@ -115,6 +120,11 @@ class LedgerRepository {
     final counts = <String, int>{};
     for (final table in _backupTableOrder) {
       if (!rawTables.containsKey(table)) {
+        if (_optionalBackupTables.contains(table)) {
+          parsedTables[table] = const [];
+          counts[table] = 0;
+          continue;
+        }
         throw FormatException('备份文件缺少核心表：$table');
       }
       final rawRows = rawTables[table];
@@ -148,7 +158,7 @@ class LedgerRepository {
     );
   }
 
-  /// 在单个 SQLite 事务内恢复备份：移除触发器 -> 逆序清空 -> 正序原样插入（保留所有原始 ID）-> 重建触发器
+  /// 在单个 SQLite 事务内恢复备份：移除触发器 -> 逆序清空 -> 正序原样插入 -> 重建触发器
   Future<BackupPreview> importBackupJson(String rawJson) async {
     final preview = parseBackupJson(rawJson);
     final db = await _appDb.database;
@@ -158,7 +168,6 @@ class LedgerRepository {
 
       for (final table in _backupTableOrder.reversed) {
         if (table == 'transactions') {
-          // 自引用外键 reversal_of_tx_id 为 ON DELETE RESTRICT：必须先删冲正单，再删普通流水
           await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
         }
         await txn.delete(table);
@@ -219,26 +228,24 @@ class LedgerRepository {
     });
   }
 
-  /// 删除单个孩子及其名下全部账户、流水、持仓和心愿（不影响其他孩子、亲友标签与公共标的字典）
+  /// 删除单个孩子及其名下全部账户、流水、持仓、心愿和小借条
   Future<void> deleteChild(int childId) async {
     final db = await _appDb.database;
     await db.transaction((txn) async {
       await _dropProtectionTriggers(txn);
 
-      // 1. 删除该孩子的交易明细
       await txn.execute(
         'DELETE FROM trade_details WHERE tx_id IN (SELECT id FROM transactions WHERE child_id = ?);',
         [childId],
       );
-      // 2. 先删冲正单，再删普通流水，避免自引用外键 reversal_of_tx_id 拦截
       await txn.delete(
         'transactions',
         where: 'child_id = ? AND reversal_of_tx_id IS NOT NULL',
         whereArgs: [childId],
       );
       await txn.delete('transactions', where: 'child_id = ?', whereArgs: [childId]);
-      // 3. 删除心愿、账户和孩子档案
       await txn.delete('goals', where: 'child_id = ?', whereArgs: [childId]);
+      await txn.delete('liabilities', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('accounts', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('children', where: 'id = ?', whereArgs: [childId]);
 
@@ -253,10 +260,10 @@ class LedgerRepository {
       await _dropProtectionTriggers(txn);
 
       await txn.delete('trade_details');
-      // 自引用外键 reversal_of_tx_id 为 ON DELETE RESTRICT：必须先删冲正单，再删普通流水
       await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
       await txn.delete('transactions');
       await txn.delete('goals');
+      await txn.delete('liabilities');
       await txn.delete('asset_prices');
       await txn.delete('fx_rates');
       await txn.delete('accounts');
@@ -267,12 +274,204 @@ class LedgerRepository {
     });
   }
 
+  /// 记一张小借条 / 预支
+  Future<int> addLiability({
+    required int childId,
+    required String title,
+    required int principalMinor,
+    int rateBps = 0,
+    String currency = 'CNY',
+    String? dueDate,
+    String? note,
+  }) async {
+    final db = await _appDb.database;
+    return db.insert('liabilities', {
+      'child_id': childId,
+      'title': title.trim(),
+      'principal_minor': principalMinor.abs(),
+      'repaid_minor': 0,
+      'rate_bps': rateBps < 0 ? 0 : rateBps,
+      'currency': currency,
+      'status': 'ACTIVE',
+      'due_date': dueDate,
+      'note': note?.trim().isEmpty == true ? null : note?.trim(),
+    });
+  }
+
+  /// 记录小借条还款（可选是否从孩子现金账户扣除）
+  Future<void> repayLiability({
+    required int liabilityId,
+    required int repayMinor,
+    bool deductCash = true,
+    int? accountId,
+    String operatorName = '家长',
+  }) async {
+    final db = await _appDb.database;
+    final now = DateTime.now();
+    await db.transaction((txn) async {
+      final rows = await txn.query('liabilities', where: 'id = ?', whereArgs: [liabilityId], limit: 1);
+      if (rows.isEmpty) throw StateError('未找到小借条 #$liabilityId');
+      final l = rows.first;
+      final childId = l['child_id'] as int;
+      final principal = (l['principal_minor'] as num).toInt();
+      final repaid = ((l['repaid_minor'] as num?)?.toInt() ?? 0);
+      final currency = (l['currency'] as String?) ?? 'CNY';
+      final title = l['title'] as String;
+
+      final actualRepay = repayMinor.abs().clamp(0, principal - repaid);
+      if (actualRepay <= 0) return;
+
+      final newRepaid = repaid + actualRepay;
+      final paidOff = newRepaid >= principal;
+
+      await txn.update(
+        'liabilities',
+        {
+          'repaid_minor': newRepaid,
+          'status': paidOff ? 'PAID_OFF' : 'ACTIVE',
+          'paid_off_at': paidOff ? now.toIso8601String() : null,
+        },
+        where: 'id = ?',
+        whereArgs: [liabilityId],
+      );
+
+      if (deductCash) {
+        int resolvedAccId;
+        if (accountId != null) {
+          resolvedAccId = accountId;
+        } else {
+          final accRows = await txn.query(
+            'accounts',
+            where: 'child_id = ? AND is_archived = 0',
+            whereArgs: [childId],
+            orderBy: "CASE WHEN account_type = 'CASH_POCKET' THEN 0 ELSE 1 END, id ASC",
+            limit: 1,
+          );
+          if (accRows.isEmpty) throw StateError('该孩子暂无可用现金账户');
+          resolvedAccId = accRows.first['id'] as int;
+        }
+        final cashAssetRows = await txn.query(
+          'assets',
+          columns: ['id'],
+          where: "asset_type = 'CASH' AND symbol = ?",
+          whereArgs: [currency],
+          limit: 1,
+        );
+        final cashAssetId = cashAssetRows.isEmpty ? null : cashAssetRows.first['id'] as int;
+        await txn.insert('transactions', {
+          'child_id': childId,
+          'account_id': resolvedAccId,
+          'asset_id': cashAssetId,
+          'tx_type': 'EXPENSE',
+          'amount_minor': -actualRepay,
+          'currency': currency,
+          'tx_date': _isoDate(now),
+          'approval_status': 'confirmed',
+          'confirmed_by': operatorName,
+          'confirmed_at': now.toIso8601String(),
+          'sticker_or_note': '还小借条 · $title',
+        });
+      }
+    });
+  }
+
+  /// 发放爸妈储蓄 / 定投匹配金（复用合法 tx_type = 'INTEREST' 兼容 schema CHECK 约束）
+  Future<int> recordSavingsMatch({
+    required int childId,
+    required int amountMinor,
+    String currency = 'CNY',
+    String? note,
+    String operatorName = '家长',
+  }) async {
+    final db = await _appDb.database;
+    final now = DateTime.now();
+    final accRows = await db.query(
+      'accounts',
+      where: 'child_id = ? AND is_archived = 0',
+      whereArgs: [childId],
+      orderBy: "CASE WHEN account_type = 'CASH_POCKET' THEN 0 ELSE 1 END, id ASC",
+      limit: 1,
+    );
+    if (accRows.isEmpty) throw StateError('该孩子暂无可用账户');
+    final cashAssetId = await _findCashAssetId(currency);
+    final label = (note == null || note.trim().isEmpty)
+        ? '爸妈储蓄匹配金'
+        : '爸妈储蓄匹配金 · ${note.trim()}';
+    return db.insert('transactions', {
+      'child_id': childId,
+      'account_id': accRows.first['id'] as int,
+      'asset_id': cashAssetId,
+      'tx_type': 'INTEREST',
+      'amount_minor': amountMinor.abs(),
+      'currency': currency,
+      'tx_date': _isoDate(now),
+      'approval_status': 'confirmed',
+      'confirmed_by': operatorName,
+      'confirmed_at': now.toIso8601String(),
+      'sticker_or_note': label,
+    });
+  }
+
+  /// 汇率设置与读取（默认 HKD -> CNY = 0.92, USD -> CNY = 7.20）
+  Future<void> upsertFxRate({
+    required String baseCurrency,
+    String quoteCurrency = 'CNY',
+    required int rateScaled,
+  }) async {
+    final db = await _appDb.database;
+    final today = _isoDate(DateTime.now());
+    await db.rawInsert('''
+      INSERT INTO fx_rates (base_currency, quote_currency, rate_scaled, rate_date, source)
+      VALUES (?, ?, ?, ?, 'MANUAL')
+      ON CONFLICT(base_currency, quote_currency, rate_date)
+      DO UPDATE SET rate_scaled = excluded.rate_scaled, updated_at = datetime('now')
+    ''', [baseCurrency, quoteCurrency, rateScaled, today]);
+  }
+
+  Future<List<FxRateInfo>> getLatestFxRates() async {
+    final db = await _appDb.database;
+    final rows = await db.rawQuery('''
+      SELECT fr.base_currency, fr.quote_currency, fr.rate_scaled, fr.rate_date
+      FROM fx_rates fr
+      WHERE fr.quote_currency = 'CNY'
+        AND fr.id = (
+          SELECT id FROM fx_rates f2
+          WHERE f2.base_currency = fr.base_currency AND f2.quote_currency = fr.quote_currency
+          ORDER BY f2.rate_date DESC, f2.id DESC LIMIT 1
+        )
+      ORDER BY fr.base_currency ASC
+    ''');
+    final map = <String, FxRateInfo>{};
+    for (final r in rows) {
+      final base = r['base_currency'] as String;
+      map[base] = FxRateInfo(
+        baseCurrency: base,
+        quoteCurrency: r['quote_currency'] as String,
+        rateScaled: (r['rate_scaled'] as num).toInt(),
+        rateDate: r['rate_date'] as String,
+      );
+    }
+    map.putIfAbsent('HKD', () => const FxRateInfo(baseCurrency: 'HKD', quoteCurrency: 'CNY', rateScaled: 920000, rateDate: '默认'));
+    map.putIfAbsent('USD', () => const FxRateInfo(baseCurrency: 'USD', quoteCurrency: 'CNY', rateScaled: 7200000, rateDate: '默认'));
+    return [map['HKD']!, map['USD']!];
+  }
+
+  Future<Map<String, int>> _fxToCnyMap() async {
+    final list = await getLatestFxRates();
+    final map = <String, int>{'CNY': MoneyMath.fxScale};
+    for (final f in list) {
+      map[f.baseCurrency] = f.rateScaled;
+    }
+    return map;
+  }
+
   Future<int> addAsset({
     required String symbol,
     required String name,
     required String assetType,
     required String market,
     required String currency,
+    String? thesisNote,
   }) async {
     final db = await _appDb.database;
     final normSymbol = symbol.trim().toUpperCase();
@@ -283,7 +482,13 @@ class LedgerRepository {
       whereArgs: [market, normSymbol],
       limit: 1,
     );
-    if (existing.isNotEmpty) return existing.first['id'] as int;
+    if (existing.isNotEmpty) {
+      final id = existing.first['id'] as int;
+      if (thesisNote != null && thesisNote.trim().isNotEmpty) {
+        await db.update('assets', {'thesis_note': thesisNote.trim()}, where: 'id = ?', whereArgs: [id]);
+      }
+      return id;
+    }
     return db.insert('assets', {
       'symbol': normSymbol,
       'name': normName,
@@ -292,17 +497,19 @@ class LedgerRepository {
       'currency': currency,
       'price_scale': MoneyMath.priceScale,
       'qty_scale': MoneyMath.qtyScale,
+      'thesis_note': thesisNote?.trim().isEmpty == true ? null : thesisNote?.trim(),
       'is_active': 1,
     });
   }
 
-  /// 新增股票/ETF 标的，并可选在同事务内写入初始持仓、成本价、现价与“是否扣减孩子现金”开关
+  /// 新增股票/ETF 标的，并可选在同事务内写入初始持仓、成本价、现价、买入理由与“是否扣减孩子现金”开关
   Future<int> addAssetWithOptionalPosition({
     required String symbol,
     required String name,
     required String assetType,
     required String market,
     required String currency,
+    String? thesisNote,
     int? childId,
     int? accountId,
     int? qtyScaled,
@@ -315,6 +522,7 @@ class LedgerRepository {
     final db = await _appDb.database;
     final normSymbol = symbol.trim().toUpperCase();
     final normName = name.trim();
+    final cleanThesis = thesisNote?.trim().isEmpty == true ? null : thesisNote?.trim();
     final now = DateTime.now();
     final today = _isoDate(now);
 
@@ -328,6 +536,9 @@ class LedgerRepository {
       final int assetId;
       if (existing.isNotEmpty) {
         assetId = existing.first['id'] as int;
+        if (cleanThesis != null) {
+          await txn.update('assets', {'thesis_note': cleanThesis}, where: 'id = ?', whereArgs: [assetId]);
+        }
       } else {
         assetId = await txn.insert('assets', {
           'symbol': normSymbol,
@@ -337,6 +548,7 @@ class LedgerRepository {
           'currency': currency,
           'price_scale': MoneyMath.priceScale,
           'qty_scale': MoneyMath.qtyScale,
+          'thesis_note': cleanThesis,
           'is_active': 1,
         });
       }
@@ -353,9 +565,7 @@ class LedgerRepository {
             orderBy: "CASE WHEN account_type = 'BROKERAGE' THEN 0 ELSE 1 END, id ASC",
             limit: 1,
           );
-          if (accRows.isEmpty) {
-            throw StateError('该孩子暂无可用账户');
-          }
+          if (accRows.isEmpty) throw StateError('该孩子暂无可用账户');
           resolvedAccountId = accRows.first['id'] as int;
         }
 
@@ -650,6 +860,7 @@ class LedgerRepository {
   Future<int> addGoal({
     required int childId,
     required String title,
+    String goalKind = 'CONSUMPTION',
     required int targetMinor,
     int savedMinor = 0,
     String currency = 'CNY',
@@ -658,6 +869,7 @@ class LedgerRepository {
     return db.insert('goals', {
       'child_id': childId,
       'title': title.trim(),
+      'goal_kind': goalKind,
       'target_amount_minor': targetMinor,
       'saved_amount_minor': savedMinor,
       'currency': currency,
@@ -718,22 +930,64 @@ class LedgerRepository {
     return rows.map(_mapTx).toList();
   }
 
-  Future<ChildOverview> getOverview(int childId) async {
+  Future<ChildOverview> getOverview(int childId, {Map<String, int>? fxToCny}) async {
     final db = await _appDb.database;
+    final fxMap = fxToCny ?? await _fxToCnyMap();
+    final currentYear = DateTime.now().year.toString();
+
     final childRows = await db.query('children', where: 'id = ?', whereArgs: [childId], limit: 1);
     final child = ChildProfile.fromMap(childRows.first);
 
+    // 现金余额（按币种折算人民币）
     final cashRows = await db.rawQuery(
-      "SELECT COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND approval_status = 'confirmed'",
+      "SELECT currency, COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND approval_status = 'confirmed' GROUP BY currency",
       [childId],
     );
-    final cashMinor = (cashRows.first['v'] as num?)?.toInt() ?? 0;
+    var cashMinor = 0;
+    for (final r in cashRows) {
+      final cur = (r['currency'] as String?) ?? 'CNY';
+      final raw = (r['v'] as num?)?.toInt() ?? 0;
+      cashMinor += MoneyMath.convertMinorWithFx(minor: raw, rateScaled: fxMap[cur] ?? MoneyMath.fxScale);
+    }
 
+    // 累计分红（折算人民币）
     final divRows = await db.rawQuery(
-      "SELECT COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND tx_type = 'DIVIDEND' AND approval_status = 'confirmed'",
+      "SELECT currency, COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND tx_type = 'DIVIDEND' AND approval_status = 'confirmed' GROUP BY currency",
       [childId],
     );
-    final totalDividendMinor = (divRows.first['v'] as num?)?.toInt() ?? 0;
+    var totalDividendMinor = 0;
+    for (final r in divRows) {
+      final cur = (r['currency'] as String?) ?? 'CNY';
+      final raw = (r['v'] as num?)?.toInt() ?? 0;
+      totalDividendMinor += MoneyMath.convertMinorWithFx(minor: raw, rateScaled: fxMap[cur] ?? MoneyMath.fxScale);
+    }
+
+    // 当年收到压岁钱与当年分红
+    final yearRedRows = await db.rawQuery(
+      "SELECT currency, COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND tx_type = 'RED_ENVELOPE' AND approval_status = 'confirmed' AND substr(tx_date,1,4) = ? AND NOT EXISTS (SELECT 1 FROM transactions r WHERE r.reversal_of_tx_id = transactions.id AND r.approval_status = 'confirmed') GROUP BY currency",
+      [childId, currentYear],
+    );
+    var yearRedEnvelopeMinor = 0;
+    for (final r in yearRedRows) {
+      final cur = (r['currency'] as String?) ?? 'CNY';
+      yearRedEnvelopeMinor += MoneyMath.convertMinorWithFx(
+        minor: (r['v'] as num?)?.toInt() ?? 0,
+        rateScaled: fxMap[cur] ?? MoneyMath.fxScale,
+      );
+    }
+
+    final yearDivRows = await db.rawQuery(
+      "SELECT currency, COALESCE(SUM(amount_minor), 0) AS v FROM transactions WHERE child_id = ? AND tx_type = 'DIVIDEND' AND approval_status = 'confirmed' AND substr(tx_date,1,4) = ? GROUP BY currency",
+      [childId, currentYear],
+    );
+    var yearDividendMinor = 0;
+    for (final r in yearDivRows) {
+      final cur = (r['currency'] as String?) ?? 'CNY';
+      yearDividendMinor += MoneyMath.convertMinorWithFx(
+        minor: (r['v'] as num?)?.toInt() ?? 0,
+        rateScaled: fxMap[cur] ?? MoneyMath.fxScale,
+      );
+    }
 
     final pendingRows = await db.rawQuery(
       "SELECT COUNT(*) AS v FROM transactions WHERE child_id = ? AND approval_status = 'pending_parent'",
@@ -758,6 +1012,8 @@ class LedgerRepository {
         GROUP BY asset_id
       )
       SELECT ast.id AS asset_id, ast.symbol, ast.name, ast.asset_type, ast.market, ast.currency,
+             ast.thesis_note,
+             MIN(CASE WHEN td.trade_action = 'BUY' THEN t.tx_date ELSE NULL END) AS first_buy_date,
              SUM(td.qty_scaled) AS net_qty_scaled,
              SUM(CASE WHEN td.trade_action = 'BUY'
                       THEN ROUND(td.qty_scaled * 1.0 * td.price_scaled / 100000000.0) + td.fee_minor
@@ -785,25 +1041,31 @@ class LedgerRepository {
     var etfMinor = 0;
     var totalGrowth = 0;
     final holdings = holdingRows.map((row) {
-      final mv = (row['mv_minor'] as num?)?.toInt() ?? 0;
-      final cost = (row['cost_minor'] as num?)?.toInt() ?? 0;
+      final cur = (row['currency'] as String?) ?? 'CNY';
+      final rate = fxMap[cur] ?? MoneyMath.fxScale;
+      final mvCny = MoneyMath.convertMinorWithFx(minor: (row['mv_minor'] as num?)?.toInt() ?? 0, rateScaled: rate);
+      final costCny = MoneyMath.convertMinorWithFx(minor: (row['cost_minor'] as num?)?.toInt() ?? 0, rateScaled: rate);
+      final divCny = MoneyMath.convertMinorWithFx(minor: (row['dividend_minor'] as num?)?.toInt() ?? 0, rateScaled: rate);
       final type = row['asset_type'] as String;
-      if (type == 'STOCK') stockMinor += mv;
-      if (type == 'ETF') etfMinor += mv;
-      totalGrowth += (mv - cost);
+      if (type == 'STOCK') stockMinor += mvCny;
+      if (type == 'ETF') etfMinor += mvCny;
+      totalGrowth += (mvCny - costCny);
       return HoldingSnapshot(
         assetId: row['asset_id'] as int,
         symbol: row['symbol'] as String,
         name: row['name'] as String,
         assetType: type,
         market: (row['market'] as String?) ?? 'CN_A',
-        currency: (row['currency'] as String?) ?? 'CNY',
+        currency: cur,
         netQtyScaled: (row['net_qty_scaled'] as num?)?.toInt() ?? 0,
-        costMinor: cost,
+        costMinor: costCny,
         closePriceScaled: (row['close_price_scaled'] as num?)?.toInt() ?? 0,
         priceDate: row['price_date'] as String,
-        marketValueMinor: mv,
-        dividendMinor: (row['dividend_minor'] as num?)?.toInt() ?? 0,
+        marketValueMinor: mvCny,
+        dividendMinor: divCny,
+        thesisNote: row['thesis_note'] as String?,
+        firstBuyDate: row['first_buy_date'] as String?,
+        fxRateScaled: rate,
       );
     }).toList();
 
@@ -829,36 +1091,64 @@ class LedgerRepository {
     ''', [childId]);
 
     final goalRows = await db.query('goals', where: 'child_id = ?', whereArgs: [childId], orderBy: 'id ASC');
+    final liabRows = await db.query('liabilities', where: 'child_id = ?', whereArgs: [childId], orderBy: "CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, id DESC");
+    final liabilities = liabRows.map(LiabilityItem.fromMap).toList();
+    var liabilitiesMinor = 0;
+    var paidOffCount = 0;
+    for (final l in liabilities) {
+      if (l.isPaidOff) {
+        paidOffCount++;
+      } else {
+        liabilitiesMinor += MoneyMath.convertMinorWithFx(
+          minor: l.remainingMinor,
+          rateScaled: fxMap[l.currency] ?? MoneyMath.fxScale,
+        );
+      }
+    }
 
     return ChildOverview(
       child: child,
       cashMinor: cashMinor,
       stockMinor: stockMinor,
       etfMinor: etfMinor,
+      liabilitiesMinor: liabilitiesMinor,
       totalDividendMinor: totalDividendMinor,
       totalGrowthMinor: totalGrowth,
       pendingCount: pendingCount,
       recentTransactions: recentRows.map(_mapTx).toList(),
       holdings: holdings,
       goals: goalRows.map(GoalItem.fromMap).toList(),
+      liabilities: liabilities,
+      paidOffLiabilitiesCount: paidOffCount,
+      yearRedEnvelopeMinor: yearRedEnvelopeMinor,
+      yearDividendMinor: yearDividendMinor,
     );
   }
 
   Future<FamilyOverview> getAllChildrenOverview() async {
+    final fxRates = await getLatestFxRates();
+    final fxMap = <String, int>{'CNY': MoneyMath.fxScale};
+    for (final f in fxRates) {
+      fxMap[f.baseCurrency] = f.rateScaled;
+    }
     final children = await listChildren();
     final list = <ChildOverview>[];
     var totalAssets = 0;
+    var totalLiabilities = 0;
     var totalPending = 0;
     for (final c in children) {
-      final ov = await getOverview(c.id);
+      final ov = await getOverview(c.id, fxToCny: fxMap);
       list.add(ov);
       totalAssets += ov.totalAssetsMinor;
+      totalLiabilities += ov.liabilitiesMinor;
       totalPending += ov.pendingCount;
     }
     return FamilyOverview(
       childrenOverviews: list,
       totalFamilyAssetsMinor: totalAssets,
+      totalFamilyLiabilitiesMinor: totalLiabilities,
       totalPendingCount: totalPending,
+      fxRates: fxRates,
     );
   }
 

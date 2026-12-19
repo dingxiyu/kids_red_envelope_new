@@ -25,7 +25,7 @@ class GardenScreen extends StatelessWidget {
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '监护人代持名义持仓，仅作确权留痕，按收盘价更新；每项资产均清晰标明股票/ETF 代码与名称。',
+                  '小股东花园：每份股票/ETF 都是陪好公司一起长大；每 50 元分红约够买 1 本绘本。',
                   style: TextStyle(fontSize: 13, color: AppColors.inkSlate, height: 1.4),
                 ),
               ),
@@ -45,6 +45,11 @@ class GardenScreen extends StatelessWidget {
                   Text(
                     MoneyMath.formatMinor(investTotal),
                     style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.inkSlate),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '累计下蛋：${MoneyMath.dividendLifeAnchor(overview.totalDividendMinor)}',
+                    style: const TextStyle(fontSize: 11.5, color: AppColors.cashIcon, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -128,26 +133,53 @@ class _HoldingCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      holding.displayLabel, // 例如：510300 · 沪深300ETF / 600519 · 贵州茅台
+                      holding.displayLabel,
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      '${isEtf ? 'ETF' : '股票'} · ${holding.market} · ${MoneyMath.formatShares(holding.netQtyScaled)} 份 · 收盘 ¥${MoneyMath.formatPrice(holding.closePriceScaled)}',
-                      style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                      '${isEtf ? 'ETF' : '股票'} · ${holding.market} · ${MoneyMath.formatShares(holding.netQtyScaled)} 份 · 现价 ${holding.currency} ${MoneyMath.formatPrice(holding.closePriceScaled)}',
+                      style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted),
                     ),
                   ],
                 ),
               ),
-              Text(
-                MoneyMath.formatMinor(holding.marketValueMinor),
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    MoneyMath.formatMinor(holding.marketValueMinor),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    '成本 ${MoneyMath.formatMinor(holding.costMinor)}',
+                    style: const TextStyle(fontSize: 11, color: AppColors.inkMuted),
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Row(
+          if (holding.thesisNote != null && holding.thesisNote!.trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xB8FFFFFF),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                '💡 ${holding.thesisNote!.trim()}',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.inkSlate, height: 1.35),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               StatusBadge(
                 text: holding.unrealizedPnlMinor >= 0
@@ -156,22 +188,30 @@ class _HoldingCard extends StatelessWidget {
                 bg: const Color(0xC8FFFFFF),
                 fg: holding.unrealizedPnlMinor >= 0 ? AppColors.growTeal : AppColors.growOrange,
               ),
-              const SizedBox(width: 8),
+              StatusBadge(
+                text: '已陪伴 ${holding.daysHeld} 天',
+                bg: const Color(0xC8FFFFFF),
+                fg: AppColors.inkSlate,
+              ),
               if (holding.dividendMinor > 0)
                 StatusBadge(
-                  text: '结果了 ${MoneyMath.formatMinor(holding.dividendMinor)}',
+                  text: '下蛋 ${MoneyMath.formatMinor(holding.dividendMinor)} · ${holding.dividendAnchorText}',
                   bg: AppColors.cashBg,
                   fg: AppColors.cashIcon,
                 ),
-              const Spacer(),
-              Text(
-                '占比 ${(sharePct * 100).round()}%',
-                style: const TextStyle(fontSize: 12, color: AppColors.inkMuted, fontWeight: FontWeight.w500),
-              ),
             ],
           ),
           const SizedBox(height: 10),
-          GrowthProgressBar(progress: sharePct, height: 8),
+          Row(
+            children: [
+              Expanded(child: GrowthProgressBar(progress: sharePct, height: 8)),
+              const SizedBox(width: 8),
+              Text(
+                '占比 ${(sharePct * 100).round()}%',
+                style: const TextStyle(fontSize: 11.5, color: AppColors.inkMuted, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
         ],
       ),
     );

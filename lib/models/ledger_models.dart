@@ -1,4 +1,4 @@
-/// 整数精度与多孩账本强类型模型（杜绝浮点金额误差）
+/// 整数精度与多孩账本强类型模型（V2.5：净资产/负债、买入理由、陪伴天数、分红生活锚定、汇率）
 class MoneyMath {
   const MoneyMath._();
 
@@ -33,6 +33,18 @@ class MoneyMath {
     return (v * qtyScale).round();
   }
 
+  static int? parseFxRateScaled(String raw) {
+    final trimmed = raw.trim().replaceAll(',', '');
+    final v = double.tryParse(trimmed);
+    if (v == null || v <= 0) return null;
+    return (v * fxScale).round();
+  }
+
+  static int convertMinorWithFx({required int minor, required int rateScaled}) {
+    if (rateScaled == fxScale) return minor;
+    return (minor * rateScaled / fxScale).round();
+  }
+
   static int tradePrincipalMinor({required int qtyScaled, required int priceScaled}) {
     final raw = qtyScaled.abs() * priceScaled;
     return (raw + 50000000) ~/ 100000000;
@@ -55,6 +67,18 @@ class MoneyMath {
   }
 
   static String formatPrice(int priceScaled) => (priceScaled / priceScale).toStringAsFixed(2);
+
+  static String formatFxRate(int rateScaled) => (rateScaled / fxScale).toStringAsFixed(4);
+
+  /// 分红生活锚定换算（让孩子直观感知“睡后收入”）
+  static String dividendLifeAnchor(int dividendMinorCny) {
+    if (dividendMinorCny <= 0) return '慢慢长大中，等待第一次结果';
+    final books = dividendMinorCny ~/ 5000; // 每 50 元 ≈ 1 本绘本
+    if (books >= 1) return '够买 $books 本绘本';
+    final iceCreams = dividendMinorCny ~/ 1000; // 每 10 元 ≈ 1 个冰淇淋
+    if (iceCreams >= 1) return '够买 $iceCreams 个冰淇淋';
+    return '攒下了一颗甜果子';
+  }
 
   static String _groupThousands(int value) {
     final s = value.toString();
@@ -155,6 +179,7 @@ class AssetInfo {
     required this.assetType,
     required this.market,
     required this.currency,
+    this.thesisNote,
   });
 
   final int id;
@@ -163,6 +188,7 @@ class AssetInfo {
   final String assetType;
   final String market;
   final String currency;
+  final String? thesisNote;
 
   String get displayLabel => '$symbol · $name';
 
@@ -173,6 +199,7 @@ class AssetInfo {
         assetType: map['asset_type'] as String,
         market: (map['market'] as String?) ?? 'CN_A',
         currency: map['currency'] as String,
+        thesisNote: map['thesis_note'] as String?,
       );
 }
 
@@ -247,6 +274,7 @@ class LedgerTxItem {
     if (txType == 'DIVIDEND') {
       return assetLabel != null ? '分红 · $assetLabel' : (stickerOrNote ?? '结果了（分红）');
     }
+    if (txType == 'INTEREST') return stickerOrNote ?? '利息/储蓄鼓励金';
     if (txType == 'BUY') {
       return assetLabel != null ? '买入 · $assetLabel' : (stickerOrNote ?? '买入名义持仓');
     }
@@ -272,6 +300,9 @@ class HoldingSnapshot {
     required this.priceDate,
     required this.marketValueMinor,
     required this.dividendMinor,
+    this.thesisNote,
+    this.firstBuyDate,
+    this.fxRateScaled = MoneyMath.fxScale,
   });
 
   final int assetId;
@@ -281,15 +312,29 @@ class HoldingSnapshot {
   final String market;
   final String currency;
   final int netQtyScaled;
-  final int costMinor;
+  final int costMinor; // 已按汇率折算为 CNY 分
   final int closePriceScaled;
   final String priceDate;
-  final int marketValueMinor;
-  final int dividendMinor;
+  final int marketValueMinor; // 已按汇率折算为 CNY 分
+  final int dividendMinor; // 已按汇率折算为 CNY 分
+  final String? thesisNote;
+  final String? firstBuyDate;
+  final int fxRateScaled;
 
   String get displayLabel => '$symbol · $name';
   int get unrealizedPnlMinor => marketValueMinor - costMinor;
   double get growthRatio => costMinor <= 0 ? 0.5 : (marketValueMinor / costMinor).clamp(0.08, 1.4);
+
+  int get daysHeld {
+    if (firstBuyDate == null || firstBuyDate!.isEmpty) return 0;
+    final dt = DateTime.tryParse(firstBuyDate!);
+    if (dt == null) return 0;
+    final now = DateTime.now();
+    final diff = DateTime(now.year, now.month, now.day).difference(DateTime(dt.year, dt.month, dt.day)).inDays;
+    return diff < 0 ? 0 : diff;
+  }
+
+  String get dividendAnchorText => MoneyMath.dividendLifeAnchor(dividendMinor);
 }
 
 class GoalItem {
@@ -297,6 +342,7 @@ class GoalItem {
     required this.id,
     required this.childId,
     required this.title,
+    required this.goalKind,
     required this.targetMinor,
     required this.savedMinor,
     required this.status,
@@ -305,20 +351,86 @@ class GoalItem {
   final int id;
   final int childId;
   final String title;
+  final String goalKind; // 'ASSET' 会生钱 / 'CONSUMPTION' 纯消耗
   final int targetMinor;
   final int savedMinor;
   final String status;
 
+  bool get isAssetGoal => goalKind == 'ASSET';
   double get progress => (savedMinor / targetMinor).clamp(0.0, 1.0);
 
   factory GoalItem.fromMap(Map<String, Object?> map) => GoalItem(
         id: map['id'] as int,
         childId: map['child_id'] as int,
         title: map['title'] as String,
+        goalKind: (map['goal_kind'] as String?) ?? 'CONSUMPTION',
         targetMinor: map['target_amount_minor'] as int,
         savedMinor: map['saved_amount_minor'] as int,
         status: map['status'] as String,
       );
+}
+
+class LiabilityItem {
+  const LiabilityItem({
+    required this.id,
+    required this.childId,
+    required this.title,
+    required this.principalMinor,
+    required this.repaidMinor,
+    required this.rateBps,
+    required this.currency,
+    required this.status,
+    this.dueDate,
+    this.note,
+    this.createdAt,
+    this.paidOffAt,
+  });
+
+  final int id;
+  final int childId;
+  final String title;
+  final int principalMinor;
+  final int repaidMinor;
+  final int rateBps;
+  final String currency;
+  final String status; // 'ACTIVE' / 'PAID_OFF'
+  final String? dueDate;
+  final String? note;
+  final String? createdAt;
+  final String? paidOffAt;
+
+  bool get isPaidOff => status == 'PAID_OFF' || repaidMinor >= principalMinor;
+  int get remainingMinor => (principalMinor - repaidMinor).clamp(0, principalMinor);
+  double get progress => principalMinor <= 0 ? 1.0 : (repaidMinor / principalMinor).clamp(0.0, 1.0);
+
+  factory LiabilityItem.fromMap(Map<String, Object?> map) => LiabilityItem(
+        id: map['id'] as int,
+        childId: map['child_id'] as int,
+        title: map['title'] as String,
+        principalMinor: (map['principal_minor'] as num).toInt(),
+        repaidMinor: ((map['repaid_minor'] as num?)?.toInt() ?? 0),
+        rateBps: ((map['rate_bps'] as num?)?.toInt() ?? 0),
+        currency: (map['currency'] as String?) ?? 'CNY',
+        status: (map['status'] as String?) ?? 'ACTIVE',
+        dueDate: map['due_date'] as String?,
+        note: map['note'] as String?,
+        createdAt: map['created_at'] as String?,
+        paidOffAt: map['paid_off_at'] as String?,
+      );
+}
+
+class FxRateInfo {
+  const FxRateInfo({
+    required this.baseCurrency,
+    required this.quoteCurrency,
+    required this.rateScaled,
+    required this.rateDate,
+  });
+
+  final String baseCurrency;
+  final String quoteCurrency;
+  final int rateScaled;
+  final String rateDate;
 }
 
 class ChildOverview {
@@ -327,36 +439,54 @@ class ChildOverview {
     required this.cashMinor,
     required this.stockMinor,
     required this.etfMinor,
+    required this.liabilitiesMinor,
     required this.totalDividendMinor,
     required this.totalGrowthMinor,
     required this.pendingCount,
     required this.recentTransactions,
     required this.holdings,
     required this.goals,
+    required this.liabilities,
+    required this.paidOffLiabilitiesCount,
+    required this.yearRedEnvelopeMinor,
+    required this.yearDividendMinor,
   });
 
   final ChildProfile child;
   final int cashMinor;
   final int stockMinor;
   final int etfMinor;
+  final int liabilitiesMinor;
   final int totalDividendMinor;
   final int totalGrowthMinor;
   final int pendingCount;
   final List<LedgerTxItem> recentTransactions;
   final List<HoldingSnapshot> holdings;
   final List<GoalItem> goals;
+  final List<LiabilityItem> liabilities;
+  final int paidOffLiabilitiesCount;
+  final int yearRedEnvelopeMinor;
+  final int yearDividendMinor;
 
   int get totalAssetsMinor => cashMinor + stockMinor + etfMinor;
+  int get netAssetsMinor => totalAssetsMinor - liabilitiesMinor;
+  List<LiabilityItem> get activeLiabilities => liabilities.where((l) => !l.isPaidOff).toList();
 }
 
 class FamilyOverview {
   const FamilyOverview({
     required this.childrenOverviews,
     required this.totalFamilyAssetsMinor,
+    required this.totalFamilyLiabilitiesMinor,
     required this.totalPendingCount,
+    required this.fxRates,
   });
 
   final List<ChildOverview> childrenOverviews;
   final int totalFamilyAssetsMinor;
+  final int totalFamilyLiabilitiesMinor;
   final int totalPendingCount;
+  final List<FxRateInfo> fxRates;
+
+  int get totalFamilyNetAssetsMinor => totalFamilyAssetsMinor - totalFamilyLiabilitiesMinor;
 }

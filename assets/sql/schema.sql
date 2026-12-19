@@ -1,9 +1,10 @@
--- 压岁钱小金库 V2 — 9 张范式化 SQLite 表 + 防硬删双触发器
+-- 压岁钱小金库 V2.5 — 10 张范式化 SQLite 表 + 防硬删双触发器
 -- 精度约定：
---   amount_minor / fee_minor -> INTEGER 最小货币单位（分/cents，×100）
+--   amount_minor / fee_minor / principal_minor / repaid_minor -> INTEGER 最小货币单位（分/cents，×100）
 --   qty_scaled               -> INTEGER 股数/份额放大 10^6
 --   price_scaled             -> INTEGER 单价放大 10^4
 --   fx_rate_scaled / rate_scaled -> INTEGER 汇率放大 10^6
+--   rate_bps                 -> INTEGER 年化利率基点（1% = 100 bps）
 -- 成交本金（分）= ROUND(qty_scaled * price_scaled / 100000000.0)
 
 PRAGMA foreign_keys = ON;
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS assets (
     currency    TEXT    NOT NULL DEFAULT 'CNY' CHECK (length(currency) = 3),
     price_scale INTEGER NOT NULL DEFAULT 10000 CHECK (price_scale > 0),
     qty_scale   INTEGER NOT NULL DEFAULT 1000000 CHECK (qty_scale > 0),
+    thesis_note TEXT,
     is_active   INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE (market, symbol)
@@ -115,6 +117,7 @@ CREATE TABLE IF NOT EXISTS goals (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     child_id            INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
     title               TEXT    NOT NULL,
+    goal_kind           TEXT    NOT NULL DEFAULT 'CONSUMPTION' CHECK (goal_kind IN ('ASSET','CONSUMPTION')),
     target_amount_minor INTEGER NOT NULL CHECK (target_amount_minor > 0),
     saved_amount_minor  INTEGER NOT NULL DEFAULT 0 CHECK (saved_amount_minor >= 0),
     currency            TEXT    NOT NULL DEFAULT 'CNY' CHECK (length(currency) = 3),
@@ -124,6 +127,21 @@ CREATE TABLE IF NOT EXISTS goals (
                             'ACTIVE','COMPLETED','ARCHIVED'
                         )),
     created_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS liabilities (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id        INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    title           TEXT    NOT NULL,
+    principal_minor INTEGER NOT NULL CHECK (principal_minor > 0),
+    repaid_minor    INTEGER NOT NULL DEFAULT 0 CHECK (repaid_minor >= 0),
+    rate_bps        INTEGER NOT NULL DEFAULT 0 CHECK (rate_bps >= 0),
+    currency        TEXT    NOT NULL DEFAULT 'CNY' CHECK (length(currency) = 3),
+    status          TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','PAID_OFF')),
+    due_date        TEXT,
+    note            TEXT,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    paid_off_at     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS fx_rates (
@@ -148,6 +166,7 @@ CREATE INDEX IF NOT EXISTS idx_trade_asset    ON trade_details(asset_id);
 CREATE INDEX IF NOT EXISTS idx_price_asset    ON asset_prices(asset_id, price_date DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_fx_pair_date   ON fx_rates(base_currency, quote_currency, rate_date DESC);
 CREATE INDEX IF NOT EXISTS idx_goals_status   ON goals(child_id, status);
+CREATE INDEX IF NOT EXISTS idx_liabilities_child_status ON liabilities(child_id, status);
 
 CREATE TRIGGER IF NOT EXISTS trg_tx_no_hard_delete_confirmed
 BEFORE DELETE ON transactions

@@ -2,13 +2,13 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 本地 SQLite 数据库管理 V2（9 张范式化表 + 双触发器 + 双孩乐乐/安安 + 真实股票/ETF代码与名称）
+/// 本地 SQLite 数据库管理 V2.5（10 张范式化表 + v1→v2 增量迁移 + 双触发器 + 小借条/买入理由/汇率示例）
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'kids_red_envelope_v2.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   Database? _db;
 
@@ -34,6 +34,58 @@ class AppDatabase {
         }
         await _seedMultiChildDemo(db);
       },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _migrateV1ToV2(db);
+        }
+      },
+    );
+  }
+
+  Future<void> _addColumnIfMissing(
+    Database db,
+    String table,
+    String column,
+    String alterSql,
+  ) async {
+    final cols = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = cols.any((r) => r['name'] == column);
+    if (!exists) {
+      await db.execute(alterSql);
+    }
+  }
+
+  Future<void> _migrateV1ToV2(Database db) async {
+    await _addColumnIfMissing(
+      db,
+      'assets',
+      'thesis_note',
+      'ALTER TABLE assets ADD COLUMN thesis_note TEXT;',
+    );
+    await _addColumnIfMissing(
+      db,
+      'goals',
+      'goal_kind',
+      "ALTER TABLE goals ADD COLUMN goal_kind TEXT NOT NULL DEFAULT 'CONSUMPTION';",
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS liabilities (
+          id              INTEGER PRIMARY KEY AUTOINCREMENT,
+          child_id        INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+          title           TEXT    NOT NULL,
+          principal_minor INTEGER NOT NULL CHECK (principal_minor > 0),
+          repaid_minor    INTEGER NOT NULL DEFAULT 0 CHECK (repaid_minor >= 0),
+          rate_bps        INTEGER NOT NULL DEFAULT 0 CHECK (rate_bps >= 0),
+          currency        TEXT    NOT NULL DEFAULT 'CNY' CHECK (length(currency) = 3),
+          status          TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','PAID_OFF')),
+          due_date        TEXT,
+          note            TEXT,
+          created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+          paid_off_at     TEXT
+      );
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_liabilities_child_status ON liabilities(child_id, status);',
     );
   }
 
@@ -90,13 +142,28 @@ class AppDatabase {
       final ananCard = await txn.insert('accounts', {'child_id': ananId, 'name': '儿童成长卡', 'account_type': 'BANK_DEMAND', 'currency': 'CNY'});
       final ananBroker = await txn.insert('accounts', {'child_id': ananId, 'name': '代持券商户', 'account_type': 'BROKERAGE', 'currency': 'CNY'});
 
-      // 3. 真实清晰的股票/ETF 字典（代码 + 名称 + 市场 + 币种）
+      // 3. 真实清晰的股票/ETF 字典（代码 + 名称 + 市场 + 币种 + 大白话买入理由）
       final cnyId = await txn.insert('assets', {'symbol': 'CNY', 'name': '人民币现金', 'asset_type': 'CASH', 'market': 'NONE', 'currency': 'CNY'});
-      final etf300Id = await txn.insert('assets', {'symbol': '510300', 'name': '沪深300ETF', 'asset_type': 'ETF', 'market': 'CN_A', 'currency': 'CNY'});
-      final maotaiId = await txn.insert('assets', {'symbol': '600519', 'name': '贵州茅台', 'asset_type': 'STOCK', 'market': 'CN_A', 'currency': 'CNY'});
-      final ndxId = await txn.insert('assets', {'symbol': '513100', 'name': '纳指ETF', 'asset_type': 'ETF', 'market': 'CN_A', 'currency': 'CNY'});
-      await txn.insert('assets', {'symbol': '00700', 'name': '腾讯控股', 'asset_type': 'STOCK', 'market': 'HK', 'currency': 'HKD'});
-      await txn.insert('assets', {'symbol': 'VOO', 'name': '标普500ETF', 'asset_type': 'ETF', 'market': 'US', 'currency': 'USD'});
+      final etf300Id = await txn.insert('assets', {
+        'symbol': '510300', 'name': '沪深300ETF', 'asset_type': 'ETF', 'market': 'CN_A', 'currency': 'CNY',
+        'thesis_note': '一次买下中国最会赚钱的 300 家大公司，陪它们一起慢慢长大',
+      });
+      final maotaiId = await txn.insert('assets', {
+        'symbol': '600519', 'name': '贵州茅台', 'asset_type': 'STOCK', 'market': 'CN_A', 'currency': 'CNY',
+        'thesis_note': '大家过年团聚都会想起的老字号，品牌护城河很深',
+      });
+      final ndxId = await txn.insert('assets', {
+        'symbol': '513100', 'name': '纳指ETF', 'asset_type': 'ETF', 'market': 'CN_A', 'currency': 'CNY',
+        'thesis_note': '全世界最爱搞科技创新的 100 家大公司大礼包',
+      });
+      await txn.insert('assets', {
+        'symbol': '00700', 'name': '腾讯控股', 'asset_type': 'STOCK', 'market': 'HK', 'currency': 'HKD',
+        'thesis_note': '大家每天聊天、听歌和玩游戏都会用到的好生意',
+      });
+      await txn.insert('assets', {
+        'symbol': 'VOO', 'name': '标普500ETF', 'asset_type': 'ETF', 'market': 'US', 'currency': 'USD',
+        'thesis_note': '把鸡蛋放进全球 500 个大篮子里，稳稳当当滚雪球',
+      });
 
       // 4. 赠予人标签
       for (final src in [
@@ -163,7 +230,6 @@ class AppDatabase {
         'tx_id': leleBuyEtf, 'asset_id': etf300Id, 'trade_action': 'BUY',
         'qty_scaled': 500000000, 'price_scaled': 38000, 'fee_minor': 500, 'currency': 'CNY',
       });
-      // 乐乐名义碎股持仓 1 股 600519 · 贵州茅台
       final leleBuyStock = await txn.insert('transactions', {
         'child_id': leleId, 'account_id': leleBroker, 'asset_id': maotaiId,
         'tx_type': 'BUY', 'amount_minor': -148500, 'currency': 'CNY', 'tx_date': '2026-03-01',
@@ -176,7 +242,7 @@ class AppDatabase {
       });
       await txn.insert('transactions', {
         'child_id': leleId, 'account_id': leleBroker, 'asset_id': etf300Id,
-        'tx_type': 'DIVIDEND', 'amount_minor': 2800, 'currency': 'CNY', 'tx_date': '2026-06-15',
+        'tx_type': 'DIVIDEND', 'amount_minor': 6800, 'currency': 'CNY', 'tx_date': '2026-06-15',
         'approval_status': 'confirmed', 'confirmed_by': '妈妈', 'confirmed_at': '2026-06-15 16:00:00',
         'sticker_or_note': '510300 · 沪深300ETF 分红',
       });
@@ -223,7 +289,7 @@ class AppDatabase {
       });
       await txn.insert('transactions', {
         'child_id': ananId, 'account_id': ananBroker, 'asset_id': ndxId,
-        'tx_type': 'DIVIDEND', 'amount_minor': 3600, 'currency': 'CNY', 'tx_date': '2026-07-01',
+        'tx_type': 'DIVIDEND', 'amount_minor': 5600, 'currency': 'CNY', 'tx_date': '2026-07-01',
         'approval_status': 'confirmed', 'confirmed_by': '妈妈', 'confirmed_at': '2026-07-01 16:00:00',
         'sticker_or_note': '513100 · 纳指ETF 分红',
       });
@@ -237,16 +303,33 @@ class AppDatabase {
       await txn.insert('fx_rates', {'base_currency': 'USD', 'quote_currency': 'CNY', 'rate_scaled': 7200000, 'rate_date': '2026-12-18', 'source': 'MANUAL'});
       await txn.insert('fx_rates', {'base_currency': 'HKD', 'quote_currency': 'CNY', 'rate_scaled': 920000, 'rate_date': '2026-12-18', 'source': 'MANUAL'});
 
-      // 9. 心愿罐
+      // 9. 心愿罐（区分 ASSET 会生钱 / CONSUMPTION 纯消耗）
       await txn.insert('goals', {
-        'child_id': leleId, 'title': '骑着新自行车去公园',
+        'child_id': leleId, 'title': '再攒 100 份沪深300ETF', 'goal_kind': 'ASSET',
+        'target_amount_minor': 41000, 'saved_amount_minor': 26000,
+        'currency': 'CNY', 'linked_account_id': leleBroker, 'status': 'ACTIVE',
+      });
+      await txn.insert('goals', {
+        'child_id': leleId, 'title': '骑着新自行车去公园', 'goal_kind': 'CONSUMPTION',
         'target_amount_minor': 100000, 'saved_amount_minor': 68000,
         'currency': 'CNY', 'linked_account_id': lelePocket, 'status': 'ACTIVE',
       });
       await txn.insert('goals', {
-        'child_id': ananId, 'title': '一套超级绘本故事书',
+        'child_id': ananId, 'title': '一套超级绘本故事书', 'goal_kind': 'CONSUMPTION',
         'target_amount_minor': 50000, 'saved_amount_minor': 24000,
         'currency': 'CNY', 'linked_account_id': ananPocket, 'status': 'ACTIVE',
+      });
+
+      // 10. 示例小借条（乐乐 1 张进行中，安安 0 负债示范）
+      await txn.insert('liabilities', {
+        'child_id': leleId,
+        'title': '向爸妈预支乐高城堡',
+        'principal_minor': 20000,
+        'repaid_minor': 5000,
+        'rate_bps': 0,
+        'currency': 'CNY',
+        'status': 'ACTIVE',
+        'note': '约定用下半年零花钱慢慢还清',
       });
     });
   }

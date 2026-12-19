@@ -1,7 +1,7 @@
 name: kids_red_envelope_app
-description: 压岁钱小金库 V2.4（多孩账号 · 删除单孩 · 期初/赠与持仓不扣现金 · JSON备份恢复 · 本地 SQLite）
+description: 压岁钱小金库 V2.5（净资产与小借条 · 小股东卡片与生活锚定 · 储蓄匹配金 · 汇率设置 · 年度年报 · SQLite v2）
 publish_to: 'none'
-version: 2.4.0+6
+version: 2.5.0+7
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
