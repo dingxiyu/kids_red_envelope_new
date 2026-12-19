@@ -1,0 +1,323 @@
+import 'package:flutter/material.dart';
+import '../data/app_database.dart';
+import '../data/ledger_repository.dart';
+import '../models/ledger_models.dart';
+import '../theme/app_theme.dart';
+import 'garden_screen.dart';
+import 'home_screen.dart';
+import 'parent_desk_screen.dart';
+import 'record_sheet.dart';
+import 'wishes_screen.dart';
+
+/// 主壳：64px 高圆角阴影底部标签栏 + 中间凸起圆角方形悬浮 `+` 按钮
+class RootShell extends StatefulWidget {
+  const RootShell({super.key});
+
+  @override
+  State<RootShell> createState() => _RootShellState();
+}
+
+class _RootShellState extends State<RootShell> {
+  final _repo = LedgerRepository(AppDatabase.instance);
+  int _tabIndex = 0; // 0首页 1花园 2心愿 3代管台
+  int? _activeChildId;
+  FamilyOverview? _family;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final fam = await _repo.getAllChildrenOverview();
+      if (!mounted) return;
+      setState(() {
+        _family = fam;
+        _error = null;
+        if (_activeChildId == null && fam.childrenOverviews.isNotEmpty) {
+          _activeChildId = fam.childrenOverviews.first.child.id;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    }
+  }
+
+  void _openRecordSheet() {
+    final fam = _family;
+    if (fam == null || fam.childrenOverviews.isEmpty) return;
+    final children = fam.childrenOverviews.map((e) => e.child).toList();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => RecordSheet(
+        repository: _repo,
+        children: children,
+        initialChildId: _activeChildId ?? children.first.id,
+        onSaved: _reload,
+      ),
+    );
+  }
+
+  Future<void> _showAddChildDialog() async {
+    final nameCtrl = TextEditingController();
+    var avatarKey = 'panda';
+    var themeColor = '#5B8DEF';
+    var birthDate = DateTime(2023, 5, 1);
+
+    const avatars = [('bear', '🐻'), ('bunny', '🐰'), ('cat', '🐱'), ('fox', '🦊'), ('panda', '🐼'), ('star', '🌟')];
+    const colors = ['#FF8A4C', '#24A184', '#5B8DEF', '#E06C9F'];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final handover = DateTime(birthDate.year + 18, birthDate.month, birthDate.day);
+          return AlertDialog(
+            backgroundColor: AppColors.creamCard,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: const Text('添加孩子账号'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(hintText: '孩子昵称，如：果果')),
+                  const SizedBox(height: 12),
+                  const Text('选择头像', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: avatars.map((a) {
+                      return ChoiceChip(
+                        label: Text(a.$2, style: const TextStyle(fontSize: 16)),
+                        selected: avatarKey == a.$1,
+                        selectedColor: AppColors.cashBg,
+                        onSelected: (_) => setLocal(() => avatarKey = a.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('主题色', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 10,
+                    children: colors.map((hex) {
+                      final col = AppColors.parseHex(hex);
+                      final sel = themeColor == hex;
+                      return GestureDetector(
+                        onTap: () => setLocal(() => themeColor = hex),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: col,
+                            shape: BoxShape.circle,
+                            border: sel ? Border.all(color: AppColors.inkSlate, width: 2.5) : null,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('出生日期：${birthDate.year}-${birthDate.month.toString().padLeft(2, '0')}-${birthDate.day.toString().padLeft(2, '0')}'),
+                    subtitle: Text('自动推导 18 岁交接日：${handover.year}-${handover.month.toString().padLeft(2, '0')}-${handover.day.toString().padLeft(2, '0')}'),
+                    trailing: const Icon(Icons.calendar_today_rounded, size: 18),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: ctx,
+                        initialDate: birthDate,
+                        firstDate: DateTime(2008, 1, 1),
+                        lastDate: DateTime.now(),
+                      );
+                      if (picked != null) setLocal(() => birthDate = picked);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: AppColors.coralStart),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('创建并建账户'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      final newId = await _repo.addChild(
+        name: nameCtrl.text.trim(),
+        avatarKey: avatarKey,
+        themeColor: themeColor,
+        birthDate: birthDate,
+      );
+      _activeChildId = newId;
+      await _reload();
+    }
+    nameCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return Scaffold(body: Center(child: Text('账本加载失败：$_error')));
+    }
+    final fam = _family;
+    if (fam == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final children = fam.childrenOverviews.map((e) => e.child).toList();
+    final currentOv = fam.childrenOverviews.firstWhere(
+      (e) => e.child.id == _activeChildId,
+      orElse: () => fam.childrenOverviews.first,
+    );
+
+    final pages = [
+      HomeScreen(
+        children: children,
+        overview: currentOv,
+        onSelectChild: (id) => setState(() => _activeChildId = id),
+        onAddChild: _showAddChildDialog,
+      ),
+      GardenScreen(overview: currentOv),
+      WishesScreen(repository: _repo, overview: currentOv, onChanged: _reload),
+      ParentDeskScreen(
+        repository: _repo,
+        familyOverview: fam,
+        onChanged: _reload,
+        onAddChild: _showAddChildDialog,
+      ),
+    ];
+
+    return Scaffold(
+      extendBody: true,
+      body: SafeArea(bottom: false, child: pages[_tabIndex]),
+      bottomNavigationBar: _CustomBottomBar(
+        currentIndex: _tabIndex,
+        pendingCount: fam.totalPendingCount,
+        onTap: (i) => setState(() => _tabIndex = i),
+        onAddTap: _openRecordSheet,
+      ),
+    );
+  }
+}
+
+class _CustomBottomBar extends StatelessWidget {
+  const _CustomBottomBar({
+    required this.currentIndex,
+    required this.pendingCount,
+    required this.onTap,
+    required this.onAddTap,
+  });
+
+  final int currentIndex;
+  final int pendingCount;
+  final ValueChanged<int> onTap;
+  final VoidCallback onAddTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+    return SizedBox(
+      height: 78 + bottomPad,
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          Container(
+            height: 64 + bottomPad,
+            padding: EdgeInsets.only(bottom: bottomPad, left: 8, right: 8),
+            decoration: const BoxDecoration(
+              color: AppColors.creamCard,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              boxShadow: [
+                BoxShadow(color: Color(0x142B3A55), blurRadius: 18, offset: Offset(0, -4)),
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(child: _NavItem(icon: Icons.home_rounded, label: '首页', selected: currentIndex == 0, onTap: () => onTap(0))),
+                Expanded(child: _NavItem(icon: Icons.park_rounded, label: '花园', selected: currentIndex == 1, onTap: () => onTap(1))),
+                const SizedBox(width: 66),
+                Expanded(child: _NavItem(icon: Icons.favorite_rounded, label: '心愿', selected: currentIndex == 2, onTap: () => onTap(2))),
+                Expanded(
+                  child: _NavItem(
+                    icon: Icons.admin_panel_settings_rounded,
+                    label: pendingCount > 0 ? '代管($pendingCount)' : '代管台',
+                    selected: currentIndex == 3,
+                    onTap: () => onTap(3),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // 中间独立凸起圆角方形悬浮 `+` 按钮
+          Positioned(
+            bottom: 20 + bottomPad,
+            child: GestureDetector(
+              onTap: onAddTap,
+              child: Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  gradient: AppColors.kidsHeroGradient,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: AppColors.fabShadow,
+                ),
+                child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.inkSlate : AppColors.inkMuted;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 22, color: selected ? AppColors.coralStart : color),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: TextStyle(fontSize: 11, fontWeight: selected ? FontWeight.w700 : FontWeight.w500, color: color),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
