@@ -80,7 +80,9 @@ class ParentGate extends StatefulWidget {
   final String? confirmLabel;
   final VoidCallback onUnlocked;
 
-  const ParentGate({super.key, required this.onUnlocked, this.title, this.confirmLabel});
+  const ParentGate({super.key, required this.onUnlocked, String? title, String? confirmLabel})
+      : title = title ?? '家长代管台',
+        confirmLabel = confirmLabel ?? '进入';
 
   @override
   State<ParentGate> createState() => _ParentGateState();
@@ -162,7 +164,7 @@ class _ParentGateState extends State<ParentGate> {
     return AlertDialog(
       backgroundColor: AppColors.card,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: Text(widget.title ?? (first ? '设置家长密码' : '家长代管台')),
+      title: Text(widget.title == '家长代管台' && first ? '设置家长密码' : widget.title),
       content: TextField(
         controller: _ctrl,
         obscureText: true,
@@ -195,7 +197,7 @@ class _ParentGateState extends State<ParentGate> {
                       width: 16, height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : Text(widget.confirmLabel ?? '进入')),
+                  : Text(widget.confirmLabel)),
         ),
       ],
     );
