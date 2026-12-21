@@ -83,9 +83,16 @@ class LedgerRepository {
     final db = await _appDb.database;
     final tables = <String, List<Map<String, Object?>>>{};
     final counts = <String, int>{};
+    const secretKeys = {'parent_password_hash', 'parent_password_hint'};
 
     for (final table in _backupTableOrder) {
       final rows = await db.query(table, orderBy: table == 'app_settings' ? 'key ASC' : 'id ASC');
+      if (table == 'app_settings') {
+        // 家长密码属于本机私密信息，不写入备份文件
+        tables[table] = rows.where((r) => !secretKeys.contains(r['key']?.toString())).toList();
+        counts[table] = tables[table].length;
+        continue;
+      }
       tables[table] = rows;
       counts[table] = rows.length;
     }
@@ -202,6 +209,17 @@ class LedgerRepository {
         {'key': 'points_rate_minor', 'value': '100'},
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
+      // 家长密码以本机为准：备份不含密码，恢复后不覆盖已有密码
+      final localPwdHash = await txn.query(
+        'app_settings', columns: ['value'], where: 'key = ?', whereArgs: ['parent_password_hash'], limit: 1,
+      );
+      if (localPwdHash.isNotEmpty && localPwdHash.first['value']?.toString().isNotEmpty == true) {
+        await txn.insert(
+          'app_settings',
+          {'key': 'parent_password_hash', 'value': localPwdHash.first['value']},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
       await _recreateProtectionTriggers(txn);
     });
 

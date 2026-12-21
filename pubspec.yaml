@@ -1,7 +1,7 @@
 name: kids_red_envelope_app
 description: 压岁钱小金库 V2.8（股票自动补全与快捷回填 · 奖励积分与兑换 · 全新 3D 红包图标 · 界面质感全面美化 · 净资产与小借条 · 小股东卡片 · 汇率与年度年报）
 publish_to: 'none'
-version: 2.10.0+14
+version: 2.10.0+15
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -15,6 +15,7 @@ dependencies:
   intl: ^0.19.0
   share_plus: ^10.1.4
   file_picker: ^10.3.10
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:

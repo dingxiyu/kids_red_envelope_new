@@ -3,6 +3,7 @@ import '../data/app_database.dart';
 import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
+import '../widgets/parent_gate.dart';
 import '../widgets/warm_cards.dart';
 import 'garden_screen.dart';
 import 'home_screen.dart';
@@ -25,11 +26,42 @@ class _RootShellState extends State<RootShell> {
   FamilyOverview? _family;
   String? _error;
 
+  /// 家长代管台解锁时间戳：5 分钟内切回免密，超时或退到后台需重新校验
+  DateTime? _parentUnlockedAt;
+  static const Duration _parentSessionTtl = Duration(minutes: 5);
+
+  bool get _parentSessionValid =>
+      _parentUnlockedAt != null &&
+      DateTime.now().difference(_parentUnlockedAt!) < _parentSessionTtl;
+
+  Future<void> _openParentDesk() async {
+    if (_parentSessionValid) {
+      if (mounted) setState(() => _tabIndex = 3);
+      return;
+    }
+    final ok = await ParentGate.verify(context);
+    if (ok && mounted) {
+      _parentUnlockedAt = DateTime.now();
+      setState(() => _tabIndex = 3);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _reload();
+    WidgetsBinding.instance.addObserver(_lifecycleObserver);
   }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(_lifecycleObserver);
+    super.dispose();
+  }
+
+  late final _LifecycleObserver _lifecycleObserver = _LifecycleObserver(() {
+    if (mounted) _parentUnlockedAt = null;
+  });
 
   Future<void> _reload() async {
     try {
@@ -57,7 +89,7 @@ class _RootShellState extends State<RootShell> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('请先添加一个孩子账号，再开始记红包吧')),
       );
-      setState(() => _tabIndex = 3);
+      _openParentDesk();
       return;
     }
     final children = fam.childrenOverviews.map((e) => e.child).toList();
@@ -136,7 +168,7 @@ class _RootShellState extends State<RootShell> {
               ),
               const SizedBox(height: 8),
               TextButton(
-                onPressed: () => setState(() => _tabIndex = 3),
+                onPressed: _openParentDesk,
                 child: const Text('前往家长代管台', style: TextStyle(color: AppColors.inkMuted)),
               ),
             ],
@@ -218,7 +250,13 @@ class _RootShellState extends State<RootShell> {
       bottomNavigationBar: _CustomBottomBar(
         currentIndex: _tabIndex,
         pendingCount: fam.totalPendingCount,
-        onTap: (i) => setState(() => _tabIndex = i),
+        onTap: (i) {
+          if (i == 3) {
+            _openParentDesk();
+          } else {
+            setState(() => _tabIndex = i);
+          }
+        },
         onAddTap: _openRecordSheet,
       ),
     );
@@ -430,6 +468,20 @@ class _CustomBottomBar extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// 监听应用退到后台，用于清空家长代管台的免密会话
+class _LifecycleObserver with WidgetsBindingObserver {
+  _LifecycleObserver(this._onBackground);
+
+  final VoidCallback _onBackground;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _onBackground();
+    }
   }
 }
 

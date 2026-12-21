@@ -126,6 +126,8 @@ class AppDatabase {
     );
     await db.execute(
       "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');",
+      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hash', '');",
+      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hint', '');",
     );
   }
 

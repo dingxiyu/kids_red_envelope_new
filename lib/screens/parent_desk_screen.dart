@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
+import '../widgets/parent_gate.dart';
 import '../widgets/warm_cards.dart';
 
 class ParentDeskScreen extends StatefulWidget {
@@ -363,6 +364,15 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('兑换失败：$e')));
+    }
+  }
+
+  Future<void> _changeParentPassword() async {
+    final ok = await ParentGate.changePasswordDialog(context);
+    if (ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('家长密码已更新')),
+      );
     }
   }
 
@@ -1068,6 +1078,36 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        // 家长密码与安全
+        SoftCard(
+          child: Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('家长密码与安全', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                    SizedBox(height: 4),
+                    Text(
+                      '进入代管台需验证家长密码，可随时修改密码与密保提示。',
+                      style: TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.parentSlate,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: _changeParentPassword,
+                icon: const Icon(Icons.lock_reset_rounded, size: 16),
+                label: const Text('修改密码'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
         // 汇率设置卡
         SoftCard(
           child: Row(
@@ -1105,7 +1145,7 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
               const Text('备份与演示数据', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               const Text(
-                '导出全部 12 张本地表为 JSON 备份，换手机后可一键恢复（兼容旧版 9/10 表备份）；清空演示数据会保留当前积分兑换比例。',
+                '导出全部 12 张本地表为 JSON 备份，换手机后可一键恢复（兼容旧版 9/10 表备份）；备份不含家长密码，导入不会覆盖本机密码；清空演示数据会保留当前积分兑换比例。',
                 style: TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.4),
               ),
               const SizedBox(height: 12),

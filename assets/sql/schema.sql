@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS points_ledger (
 );
 
 INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hash', '');
+INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hint', '');
 
 CREATE INDEX IF NOT EXISTS idx_tx_child_date  ON transactions(child_id, tx_date DESC);
 CREATE INDEX IF NOT EXISTS idx_tx_account     ON transactions(account_id, tx_date DESC);
