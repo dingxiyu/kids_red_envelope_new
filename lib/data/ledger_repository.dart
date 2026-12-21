@@ -89,8 +89,9 @@ class LedgerRepository {
       final rows = await db.query(table, orderBy: table == 'app_settings' ? 'key ASC' : 'id ASC');
       if (table == 'app_settings') {
         // 家长密码属于本机私密信息，不写入备份文件
-        tables[table] = rows.where((r) => !secretKeys.contains(r['key']?.toString())).toList();
-        counts[table] = tables[table].length;
+        final filtered = rows.where((r) => !secretKeys.contains(r['key']?.toString())).toList();
+        tables[table] = filtered;
+        counts[table] = filtered.length;
         continue;
       }
       tables[table] = rows;

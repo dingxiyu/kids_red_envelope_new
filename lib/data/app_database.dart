@@ -125,9 +125,10 @@ class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);',
     );
     await db.execute(
-      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('points_rate_minor', '100');",
-      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hash', '');",
-      "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('parent_password_hint', '');",
+      "INSERT OR IGNORE INTO app_settings (key, value) VALUES "
+      "('points_rate_minor', '100'), "
+      "('parent_password_hash', ''), "
+      "('parent_password_hint', '');",
     );
   }
 

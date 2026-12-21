@@ -15,7 +15,14 @@ import '../theme/app_theme.dart';
 ///
 /// 首次进入（哈希为空）自动切换到「设置密码」模式；已设置过则走「输入密码」。
 class ParentGate extends StatefulWidget {
-  const ParentGate({super.key, required this.onUnlocked});
+  /// 单一构造函数：[title] / [confirmLabel] 可覆盖，未提供时取默认值（非空）。
+  const ParentGate({
+    super.key,
+    required this.onUnlocked,
+    String? title,
+    String? confirmLabel,
+  })  : title = title ?? '家长代管台',
+        confirmLabel = confirmLabel ?? '进入';
 
   /// 弹出密码门；返回 true 表示校验通过。
   static Future<bool> verify(BuildContext context) async {
@@ -76,13 +83,9 @@ class ParentGate extends StatefulWidget {
     return _NewPasswordForm.show(context);
   }
 
-  final String? title;
-  final String? confirmLabel;
+  final String title;
+  final String confirmLabel;
   final VoidCallback onUnlocked;
-
-  const ParentGate({super.key, required this.onUnlocked, String? title, String? confirmLabel})
-      : title = title ?? '家长代管台',
-        confirmLabel = confirmLabel ?? '进入';
 
   @override
   State<ParentGate> createState() => _ParentGateState();
@@ -153,7 +156,7 @@ class _ParentGateState extends State<ParentGate> {
   Widget build(BuildContext context) {
     if (_isFirstRun == null) {
       return const AlertDialog(
-        backgroundColor: AppColors.card,
+        backgroundColor: AppColors.creamCard,
         content: Padding(
           padding: EdgeInsets.all(16),
           child: SizedBox(height: 48, child: Center(child: CircularProgressIndicator())),
@@ -162,9 +165,9 @@ class _ParentGateState extends State<ParentGate> {
     }
     final first = _isFirstRun!;
     return AlertDialog(
-      backgroundColor: AppColors.card,
+      backgroundColor: AppColors.creamCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: Text(widget.title == '家长代管台' && first ? '设置家长密码' : widget.title),
+      title: Text(first && widget.title == '家长代管台' ? '设置家长密码' : widget.title),
       content: TextField(
         controller: _ctrl,
         obscureText: true,
@@ -274,7 +277,7 @@ class _NewPasswordFormState extends State<_NewPasswordForm> {
           prefixIcon: const Icon(Icons.lock_outline_rounded, color: AppColors.inkMuted),
         );
     return AlertDialog(
-      backgroundColor: AppColors.card,
+      backgroundColor: AppColors.creamCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       title: const Text('设置新密码'),
       content: Column(
