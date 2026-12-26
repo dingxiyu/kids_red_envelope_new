@@ -217,6 +217,8 @@ class _RootShellState extends State<RootShell> {
           overview: currentOv,
           onSelectChild: (id) => setState(() => _activeChildId = id),
           onAddChild: _showAddChildDialog,
+          repository: _repo,
+          onChanged: _reload,
         ),
         GardenScreen(
           key: const ValueKey('garden_tab'),

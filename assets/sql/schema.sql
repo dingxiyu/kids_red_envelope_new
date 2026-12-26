@@ -1,4 +1,4 @@
--- 压岁钱小金库 V2.7 — 12 张范式化 SQLite 表（新增 app_settings 与 points_ledger）+ 防硬删双触发器
+-- 压岁钱小金库 V2.11 — 14 张范式化 SQLite 表（新增 gifts / gift_redemptions 礼物兑换）+ 防硬删双触发器
 -- 精度约定：
 --   amount_minor / fee_minor / principal_minor / repaid_minor -> INTEGER 最小货币单位（分/cents，×100）
 --   qty_scaled               -> INTEGER 股数/份额放大 10^6
@@ -193,6 +193,37 @@ CREATE INDEX IF NOT EXISTS idx_fx_pair_date   ON fx_rates(base_currency, quote_c
 CREATE INDEX IF NOT EXISTS idx_goals_status   ON goals(child_id, status);
 CREATE INDEX IF NOT EXISTS idx_liabilities_child_status ON liabilities(child_id, status);
 CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);
+
+-- 礼物目录（家长可配置，孩子可用积分或现金兑换）
+CREATE TABLE IF NOT EXISTS gifts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    emoji           TEXT    NOT NULL DEFAULT '🎁',
+    description     TEXT,
+    points_cost     INTEGER NOT NULL DEFAULT 0 CHECK (points_cost >= 0),
+    cash_minor_cost INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_cost >= 0),
+    stock           INTEGER NOT NULL DEFAULT -1,
+    is_active       INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    CHECK (points_cost > 0 OR cash_minor_cost > 0)
+);
+
+CREATE TABLE IF NOT EXISTS gift_redemptions (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    child_id         INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+    gift_id          INTEGER NOT NULL REFERENCES gifts(id) ON DELETE RESTRICT,
+    points_used      INTEGER NOT NULL DEFAULT 0 CHECK (points_used >= 0),
+    cash_minor_used  INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_used >= 0),
+    account_id       INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    tx_id            INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+    points_ledger_id INTEGER REFERENCES points_ledger(id) ON DELETE SET NULL,
+    note             TEXT,
+    redeemed_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_gifts_active ON gifts(is_active, sort_order, id);
+CREATE INDEX IF NOT EXISTS idx_gift_redemptions_child ON gift_redemptions(child_id, redeemed_at DESC);
 
 CREATE TRIGGER IF NOT EXISTS trg_tx_no_hard_delete_confirmed
 BEFORE DELETE ON transactions

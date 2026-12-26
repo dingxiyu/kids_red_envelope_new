@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/warm_cards.dart';
+import 'gift_shop_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({
@@ -10,12 +12,16 @@ class HomeScreen extends StatelessWidget {
     required this.overview,
     required this.onSelectChild,
     required this.onAddChild,
+    this.repository,
+    this.onChanged,
   });
 
   final List<ChildProfile> children;
   final ChildOverview overview;
   final ValueChanged<int> onSelectChild;
   final VoidCallback onAddChild;
+  final LedgerRepository? repository;
+  final Future<void> Function()? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -245,6 +251,58 @@ class HomeScreen extends StatelessWidget {
           recentPoints: overview.recentPoints,
           maxItems: 3,
         ),
+        if (repository != null && onChanged != null) ...[
+          const SizedBox(height: 12),
+          SoftCard(
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GiftShopScreen(
+                    repository: repository!,
+                    overview: overview,
+                    onChanged: onChanged!,
+                  ),
+                ),
+              );
+            },
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFFF0E0), Color(0xFFFFE4C8)],
+            ),
+            borderColor: const Color(0x88FFFFFF),
+            radius: 20,
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8F0),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x142B3A55), blurRadius: 6, offset: Offset(0, 2)),
+                    ],
+                  ),
+                  child: const Text('🎁', style: TextStyle(fontSize: 22)),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('礼物商店', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                      SizedBox(height: 2),
+                      Text('积分 + 现金组合兑换心仪礼物', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
+              ],
+            ),
+          ),
+        ],
         if (overview.activeLiabilities.isNotEmpty) ...[
           const SizedBox(height: 12),
           SoftCard(

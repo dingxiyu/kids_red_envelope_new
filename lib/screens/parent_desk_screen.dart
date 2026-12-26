@@ -367,6 +367,19 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     }
   }
 
+  Future<void> _showGiftManageSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _GiftManageSheet(
+        repository: widget.repository,
+        onChanged: widget.onChanged,
+      ),
+    );
+    if (mounted) await widget.onChanged();
+  }
+
   Future<void> _changeParentPassword() async {
     final ok = await ParentGate.changePasswordDialog(context);
     if (ok && mounted) {
@@ -1071,6 +1084,58 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                     onPressed: _showPenaltyPointsDialog,
                     icon: const Icon(Icons.remove_circle_outline_rounded, size: 16),
                     label: const Text('扣积分'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        // 礼物商店管理
+        SoftCard(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFF0E0), Color(0xFFFFE8D0)],
+          ),
+          borderColor: const Color(0xFFFFD0A0),
+          radius: 22,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFF9A5A),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.card_giftcard_rounded, color: Colors.white, size: 18),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('礼物商店管理', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.inkSlate)),
+                        Text(
+                          '配置礼物：积分与现金可同时扣（组合价）',
+                          style: TextStyle(fontSize: 12, color: AppColors.inkMuted, fontWeight: FontWeight.w500),
+                        ),
+                      ],
+                    ),
+                  ),
+                  OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFC45A2A),
+                      side: const BorderSide(color: Color(0xFFE8B080)),
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: _showGiftManageSheet,
+                    child: const Text('管理礼物'),
                   ),
                 ],
               ),
@@ -2978,6 +3043,284 @@ class _PenaltyPointsDialogState extends State<_PenaltyPointsDialog> {
           child: const Text('确认扣分'),
         ),
       ],
+    );
+  }
+}
+
+
+/// 家长端礼物目录管理底部弹层
+class _GiftManageSheet extends StatefulWidget {
+  const _GiftManageSheet({
+    required this.repository,
+    required this.onChanged,
+  });
+
+  final LedgerRepository repository;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_GiftManageSheet> createState() => _GiftManageSheetState();
+}
+
+class _GiftManageSheetState extends State<_GiftManageSheet> {
+  List<GiftItem> _gifts = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.repository.listGifts(activeOnly: false);
+      if (!mounted) return;
+      setState(() {
+        _gifts = list;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _showEditDialog({GiftItem? existing}) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final emojiCtrl = TextEditingController(text: existing?.emoji ?? '🎁');
+    final descCtrl = TextEditingController(text: existing?.description ?? '');
+    final pointsCtrl = TextEditingController(
+      text: existing != null && existing.pointsCost > 0 ? existing.pointsCost.toString() : '',
+    );
+    final cashCtrl = TextEditingController(
+      text: existing != null && existing.cashMinorCost > 0
+          ? (existing.cashMinorCost / 100.0).toStringAsFixed(2)
+          : '',
+    );
+    final stockCtrl = TextEditingController(
+      text: existing == null
+          ? '-1'
+          : (existing.isUnlimited ? '-1' : existing.stock.toString()),
+    );
+    var isActive = existing?.isActive ?? true;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(existing == null ? '添加礼物' : '编辑礼物'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: '名称'),
+                ),
+                TextField(
+                  controller: emojiCtrl,
+                  decoration: const InputDecoration(labelText: '表情（如 🍦）'),
+                ),
+                TextField(
+                  controller: descCtrl,
+                  decoration: const InputDecoration(labelText: '说明（可选）'),
+                  maxLines: 2,
+                ),
+                TextField(
+                  controller: pointsCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '积分价格（0=不扣积分；与现金可同时填）',
+                  ),
+                ),
+                TextField(
+                  controller: cashCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: '现金价格（元，0=不扣现金；与积分可同时填）',
+                  ),
+                ),
+                TextField(
+                  controller: stockCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: '库存（-1 表示不限量）'),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('上架中'),
+                  value: isActive,
+                  onChanged: (v) => setLocal(() => isActive = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+
+    if (ok != true) return;
+
+    final name = nameCtrl.text.trim();
+    if (name.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('名称不能为空')));
+      }
+      return;
+    }
+    final points = int.tryParse(pointsCtrl.text.trim()) ?? 0;
+    final cashYuan = double.tryParse(cashCtrl.text.trim()) ?? 0;
+    final cashMinor = (cashYuan * 100).round();
+    final stock = int.tryParse(stockCtrl.text.trim()) ?? -1;
+
+    try {
+      if (existing == null) {
+        await widget.repository.addGift(
+          name: name,
+          emoji: emojiCtrl.text.trim().isEmpty ? '🎁' : emojiCtrl.text.trim(),
+          description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
+          pointsCost: points,
+          cashMinorCost: cashMinor,
+          stock: stock,
+        );
+      } else {
+        await widget.repository.updateGift(
+          giftId: existing.id,
+          name: name,
+          emoji: emojiCtrl.text.trim().isEmpty ? '🎁' : emojiCtrl.text.trim(),
+          description: descCtrl.text.trim(),
+          pointsCost: points,
+          cashMinorCost: cashMinor,
+          stock: stock,
+          isActive: isActive,
+        );
+      }
+      await _reload();
+      await widget.onChanged();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(existing == null ? '已添加礼物' : '已更新礼物')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('保存失败：$e')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.of(context).viewInsets.bottom;
+    return Container(
+      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.82),
+      decoration: const BoxDecoration(
+        color: AppColors.creamCard,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottom),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.softTrack,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('礼物目录', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppColors.coralMid,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () => _showEditDialog(),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('添加'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(child: Text(_error!))
+                    : _gifts.isEmpty
+                        ? const Center(child: Text('还没有礼物，点右上角添加'))
+                        : ListView.separated(
+                            itemCount: _gifts.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            itemBuilder: (_, i) {
+                              final g = _gifts[i];
+                              return SoftCard(
+                                radius: 16,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                onTap: () => _showEditDialog(existing: g),
+                                child: Row(
+                                  children: [
+                                    Text(g.emoji, style: const TextStyle(fontSize: 22)),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  g.name,
+                                                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                                                ),
+                                              ),
+                                              if (!g.isActive)
+                                                const StatusBadge(
+                                                  text: '已下架',
+                                                  bg: Color(0xFFECEFF4),
+                                                  fg: AppColors.inkMuted,
+                                                ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${g.costLabel}${g.isUnlimited ? '' : ' · 库存 ${g.stock}'}',
+                                            style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Icon(Icons.edit_rounded, size: 18, color: AppColors.inkMuted),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+          ),
+        ],
+      ),
     );
   }
 }

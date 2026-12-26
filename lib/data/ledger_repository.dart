@@ -46,12 +46,20 @@ class LedgerRepository {
     'goals',
     'liabilities',
     'points_ledger',
+    'gifts',
+    'gift_redemptions',
   ];
 
-  /// 必需的核心表（liabilities 为 V2.5 新增，导入 V2.4 旧 9 表备份时允许缺失并视为空数组）
-  static const Set<String> _optionalBackupTables = {'liabilities', 'app_settings', 'points_ledger'};
+  /// 必需的核心表（较新表在导入旧备份时允许缺失并视为空数组）
+  static const Set<String> _optionalBackupTables = {
+    'liabilities',
+    'app_settings',
+    'points_ledger',
+    'gifts',
+    'gift_redemptions',
+  };
 
-  static const int currentBackupSchemaVersion = 3;
+  static const int currentBackupSchemaVersion = 4;
   static const String backupAppId = 'kids_red_envelope';
 
   Future<void> _dropProtectionTriggers(Transaction txn) async {
@@ -278,6 +286,7 @@ class LedgerRepository {
       );
       await txn.delete('transactions', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('goals', where: 'child_id = ?', whereArgs: [childId]);
+      await txn.delete('gift_redemptions', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('points_ledger', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('liabilities', where: 'child_id = ?', whereArgs: [childId]);
       await txn.delete('accounts', where: 'child_id = ?', whereArgs: [childId]);
@@ -294,6 +303,7 @@ class LedgerRepository {
       await _dropProtectionTriggers(txn);
 
       await txn.delete('trade_details');
+      await txn.delete('gift_redemptions');
       await txn.delete('transactions', where: 'reversal_of_tx_id IS NOT NULL');
       await txn.delete('transactions');
       await txn.delete('goals');
@@ -304,6 +314,7 @@ class LedgerRepository {
       await txn.delete('accounts');
       await txn.delete('children');
       await txn.execute("DELETE FROM assets WHERE NOT (asset_type = 'CASH' AND symbol = 'CNY');");
+      // 保留礼物目录，便于清空演示数据后仍可继续兑换演示
 
       await _recreateProtectionTriggers(txn);
     });
@@ -1445,6 +1456,234 @@ class LedgerRepository {
       });
 
       return cashMinor;
+    });
+  }
+
+  // ───────────── 礼物目录与兑换 ─────────────
+
+  Future<List<GiftItem>> listGifts({bool activeOnly = true}) async {
+    final db = await _appDb.database;
+    final rows = await db.query(
+      'gifts',
+      where: activeOnly ? 'is_active = 1' : null,
+      orderBy: 'sort_order ASC, id ASC',
+    );
+    return rows.map(GiftItem.fromMap).toList();
+  }
+
+  Future<int> addGift({
+    required String name,
+    String emoji = '🎁',
+    String? description,
+    int pointsCost = 0,
+    int cashMinorCost = 0,
+    int stock = -1,
+    int sortOrder = 100,
+  }) async {
+    if (name.trim().isEmpty) throw ArgumentError('礼物名称不能为空');
+    if (pointsCost <= 0 && cashMinorCost <= 0) {
+      throw ArgumentError('积分价格与现金价格至少设置一项');
+    }
+    final db = await _appDb.database;
+    return db.insert('gifts', {
+      'name': name.trim(),
+      'emoji': emoji.trim().isEmpty ? '🎁' : emoji.trim(),
+      'description': (description != null && description.trim().isNotEmpty) ? description.trim() : null,
+      'points_cost': pointsCost < 0 ? 0 : pointsCost,
+      'cash_minor_cost': cashMinorCost < 0 ? 0 : cashMinorCost,
+      'stock': stock,
+      'is_active': 1,
+      'sort_order': sortOrder,
+    });
+  }
+
+  Future<void> updateGift({
+    required int giftId,
+    String? name,
+    String? emoji,
+    String? description,
+    int? pointsCost,
+    int? cashMinorCost,
+    int? stock,
+    bool? isActive,
+    int? sortOrder,
+  }) async {
+    final db = await _appDb.database;
+    final map = <String, Object?>{};
+    if (name != null) map['name'] = name.trim();
+    if (emoji != null) map['emoji'] = emoji.trim().isEmpty ? '🎁' : emoji.trim();
+    if (description != null) {
+      map['description'] = description.trim().isEmpty ? null : description.trim();
+    }
+    if (pointsCost != null) map['points_cost'] = pointsCost < 0 ? 0 : pointsCost;
+    if (cashMinorCost != null) map['cash_minor_cost'] = cashMinorCost < 0 ? 0 : cashMinorCost;
+    if (stock != null) map['stock'] = stock;
+    if (isActive != null) map['is_active'] = isActive ? 1 : 0;
+    if (sortOrder != null) map['sort_order'] = sortOrder;
+    if (map.isEmpty) return;
+
+    // 确保至少一种支付方式
+    if (map.containsKey('points_cost') || map.containsKey('cash_minor_cost')) {
+      final rows = await db.query('gifts', where: 'id = ?', whereArgs: [giftId], limit: 1);
+      if (rows.isEmpty) throw StateError('礼物不存在');
+      final cur = rows.first;
+      final p = (map['points_cost'] as int?) ?? ((cur['points_cost'] as num?)?.toInt() ?? 0);
+      final c = (map['cash_minor_cost'] as int?) ?? ((cur['cash_minor_cost'] as num?)?.toInt() ?? 0);
+      if (p <= 0 && c <= 0) {
+        throw ArgumentError('积分价格与现金价格至少保留一项');
+      }
+    }
+
+    await db.update('gifts', map, where: 'id = ?', whereArgs: [giftId]);
+  }
+
+  Future<List<GiftRedemptionItem>> listGiftRedemptions({
+    int? childId,
+    int limit = 50,
+  }) async {
+    final db = await _appDb.database;
+    final where = childId != null ? 'r.child_id = ?' : null;
+    final args = childId != null ? [childId] : null;
+    final rows = await db.rawQuery('''
+      SELECT r.*, g.name AS gift_name, g.emoji AS gift_emoji
+      FROM gift_redemptions r
+      JOIN gifts g ON g.id = r.gift_id
+      ${where != null ? 'WHERE $where' : ''}
+      ORDER BY r.redeemed_at DESC, r.id DESC
+      LIMIT ?
+    ''', [...?args, limit]);
+    return rows.map(GiftRedemptionItem.fromMap).toList();
+  }
+
+  /// 兑换礼物（方案 B：固定组合）。
+  /// points_cost > 0 则扣积分；cash_minor_cost > 0 则从现金口袋记已确认 EXPENSE；两者可同时扣。
+  Future<int> redeemGift({
+    required int childId,
+    required int giftId,
+    int? accountId,
+    String? note,
+  }) async {
+    final db = await _appDb.database;
+    final now = DateTime.now();
+    final dateStr = _isoDate(now);
+    final nowStr = now.toIso8601String();
+
+    return db.transaction((txn) async {
+      final giftRows = await txn.query('gifts', where: 'id = ?', whereArgs: [giftId], limit: 1);
+      if (giftRows.isEmpty) throw StateError('礼物不存在');
+      final gift = GiftItem.fromMap(giftRows.first);
+      if (!gift.isActive) throw StateError('该礼物已下架');
+      if (!gift.inStock) throw StateError('该礼物库存不足');
+      if (!gift.hasPointsOption && !gift.hasCashOption) {
+        throw StateError('该礼物未配置有效价格');
+      }
+
+      int pointsUsed = 0;
+      int cashUsed = 0;
+      int? usedAccountId;
+      int? txId;
+      int? pointsLedgerId;
+
+      // 1) 扣积分（若需要）
+      if (gift.hasPointsOption) {
+        pointsUsed = gift.pointsCost;
+        final balRows = await txn.rawQuery(
+          'SELECT COALESCE(SUM(points_delta), 0) AS v FROM points_ledger WHERE child_id = ?',
+          [childId],
+        );
+        final balance = (balRows.first['v'] as num?)?.toInt() ?? 0;
+        if (pointsUsed > balance) {
+          throw StateError('积分不足：当前 $balance 积分，需要 $pointsUsed 积分');
+        }
+        pointsLedgerId = await txn.insert('points_ledger', {
+          'child_id': childId,
+          'points_delta': -pointsUsed,
+          'category': 'REDEEM',
+          'note': '兑换礼物：${gift.emoji} ${gift.name}',
+          'tx_date': dateStr,
+        });
+      }
+
+      // 2) 扣现金（若需要）
+      if (gift.hasCashOption) {
+        cashUsed = gift.cashMinorCost;
+
+        if (accountId != null) {
+          usedAccountId = accountId;
+        } else {
+          final accRows = await txn.query(
+            'accounts',
+            columns: ['id'],
+            where: "child_id = ? AND account_type = 'CASH_POCKET' AND is_archived = 0",
+            whereArgs: [childId],
+            limit: 1,
+          );
+          if (accRows.isEmpty) throw StateError('未找到现金口袋账户');
+          usedAccountId = accRows.first['id'] as int;
+        }
+
+        final cashRows = await txn.rawQuery(
+          '''SELECT COALESCE(SUM(amount_minor), 0) AS v FROM transactions
+             WHERE child_id = ? AND approval_status = 'confirmed' AND currency = 'CNY' ''',
+          [childId],
+        );
+        final cashBal = (cashRows.first['v'] as num?)?.toInt() ?? 0;
+        if (cashUsed > cashBal) {
+          throw StateError(
+            '现金不足：当前约 ${MoneyMath.formatMinor(cashBal)}，需要 ${MoneyMath.formatMinor(cashUsed)}',
+          );
+        }
+
+        final cashAssetRows = await txn.query(
+          'assets',
+          columns: ['id'],
+          where: "asset_type = 'CASH' AND symbol = 'CNY'",
+          limit: 1,
+        );
+        final cnyAssetId = cashAssetRows.isEmpty ? null : cashAssetRows.first['id'] as int?;
+
+        final txNote = (note != null && note.trim().isNotEmpty)
+            ? '兑换礼物：${gift.emoji} ${gift.name} · ${note.trim()}'
+            : '兑换礼物：${gift.emoji} ${gift.name}';
+
+        txId = await txn.insert('transactions', {
+          'child_id': childId,
+          'account_id': usedAccountId,
+          'asset_id': cnyAssetId,
+          'tx_type': 'EXPENSE',
+          'amount_minor': -cashUsed,
+          'currency': 'CNY',
+          'tx_date': dateStr,
+          'approval_status': 'confirmed',
+          'confirmed_by': '礼物兑换',
+          'confirmed_at': nowStr,
+          'sticker_or_note': txNote,
+        });
+      }
+
+      // 3) 扣库存
+      if (!gift.isUnlimited) {
+        final updated = await txn.rawUpdate(
+          'UPDATE gifts SET stock = stock - 1 WHERE id = ? AND stock > 0',
+          [giftId],
+        );
+        if (updated == 0) throw StateError('该礼物库存不足');
+      }
+
+      // 4) 兑换记录
+      final redemptionId = await txn.insert('gift_redemptions', {
+        'child_id': childId,
+        'gift_id': giftId,
+        'points_used': pointsUsed,
+        'cash_minor_used': cashUsed,
+        'account_id': usedAccountId,
+        'tx_id': txId,
+        'points_ledger_id': pointsLedgerId,
+        'note': note,
+        'redeemed_at': nowStr,
+      });
+
+      return redemptionId;
     });
   }
 

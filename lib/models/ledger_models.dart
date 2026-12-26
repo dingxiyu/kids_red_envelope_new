@@ -691,3 +691,110 @@ class FamilyOverview {
 
   int get totalFamilyNetAssetsMinor => totalFamilyAssetsMinor - totalFamilyLiabilitiesMinor;
 }
+
+/// 礼物目录项（家长配置，孩子可用积分或现金兑换）
+class GiftItem {
+  const GiftItem({
+    required this.id,
+    required this.name,
+    required this.emoji,
+    this.description,
+    required this.pointsCost,
+    required this.cashMinorCost,
+    required this.stock,
+    required this.isActive,
+    required this.sortOrder,
+    this.createdAt,
+  });
+
+  final int id;
+  final String name;
+  final String emoji;
+  final String? description;
+  final int pointsCost;
+  final int cashMinorCost;
+  final int stock; // -1 = 不限量
+  final bool isActive;
+  final int sortOrder;
+  final String? createdAt;
+
+  bool get hasPointsOption => pointsCost > 0;
+  bool get hasCashOption => cashMinorCost > 0;
+  bool get isUnlimited => stock < 0;
+  bool get inStock => isUnlimited || stock > 0;
+
+  String get costLabel {
+    final parts = <String>[];
+    if (hasPointsOption) parts.add('$pointsCost 积分');
+    if (hasCashOption) parts.add(MoneyMath.formatMinor(cashMinorCost));
+    if (parts.isEmpty) return '—';
+    // 方案 B：两项都有时为「且」关系，兑换时同时扣除
+    return parts.join(' + ');
+  }
+
+  factory GiftItem.fromMap(Map<String, Object?> map) => GiftItem(
+        id: map['id'] as int,
+        name: (map['name'] as String?) ?? '',
+        emoji: (map['emoji'] as String?) ?? '🎁',
+        description: map['description'] as String?,
+        pointsCost: (map['points_cost'] as num?)?.toInt() ?? 0,
+        cashMinorCost: (map['cash_minor_cost'] as num?)?.toInt() ?? 0,
+        stock: (map['stock'] as num?)?.toInt() ?? -1,
+        isActive: ((map['is_active'] as num?)?.toInt() ?? 1) == 1,
+        sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,
+        createdAt: map['created_at'] as String?,
+      );
+}
+
+/// 礼物兑换记录
+class GiftRedemptionItem {
+  const GiftRedemptionItem({
+    required this.id,
+    required this.childId,
+    required this.giftId,
+    required this.giftName,
+    required this.giftEmoji,
+    required this.pointsUsed,
+    required this.cashMinorUsed,
+    this.accountId,
+    this.txId,
+    this.pointsLedgerId,
+    this.note,
+    required this.redeemedAt,
+  });
+
+  final int id;
+  final int childId;
+  final int giftId;
+  final String giftName;
+  final String giftEmoji;
+  final int pointsUsed;
+  final int cashMinorUsed;
+  final int? accountId;
+  final int? txId;
+  final int? pointsLedgerId;
+  final String? note;
+  final String redeemedAt;
+
+  String get payLabel {
+    final parts = <String>[];
+    if (pointsUsed > 0) parts.add('-$pointsUsed 积分');
+    if (cashMinorUsed > 0) parts.add('-${MoneyMath.formatMinor(cashMinorUsed)}');
+    return parts.isEmpty ? '—' : parts.join(' · ');
+  }
+
+  factory GiftRedemptionItem.fromMap(Map<String, Object?> map) => GiftRedemptionItem(
+        id: map['id'] as int,
+        childId: map['child_id'] as int,
+        giftId: map['gift_id'] as int,
+        giftName: (map['gift_name'] as String?) ?? '',
+        giftEmoji: (map['gift_emoji'] as String?) ?? '🎁',
+        pointsUsed: (map['points_used'] as num?)?.toInt() ?? 0,
+        cashMinorUsed: (map['cash_minor_used'] as num?)?.toInt() ?? 0,
+        accountId: (map['account_id'] as num?)?.toInt(),
+        txId: (map['tx_id'] as num?)?.toInt(),
+        pointsLedgerId: (map['points_ledger_id'] as num?)?.toInt(),
+        note: map['note'] as String?,
+        redeemedAt: (map['redeemed_at'] as String?) ?? '',
+      );
+}

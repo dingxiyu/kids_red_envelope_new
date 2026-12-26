@@ -3,6 +3,7 @@ import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import '../theme/app_theme.dart';
 import '../widgets/warm_cards.dart';
+import 'gift_shop_screen.dart';
 
 class WishesScreen extends StatelessWidget {
   const WishesScreen({
@@ -54,6 +55,45 @@ class WishesScreen extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
+        SoftCard(
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => GiftShopScreen(
+                  repository: repository,
+                  overview: overview,
+                  onChanged: onChanged,
+                ),
+              ),
+            );
+          },
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFFFF0E0), Color(0xFFFFE4C8)],
+          ),
+          borderColor: const Color(0x88FFFFFF),
+          radius: 18,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: const Row(
+            children: [
+              Text('🎁', style: TextStyle(fontSize: 22)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('礼物商店', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+                    SizedBox(height: 2),
+                    Text('积分 + 现金组合兑换礼物', style: TextStyle(fontSize: 12, color: AppColors.inkMuted)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted, size: 20),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         if (overview.goals.isEmpty)
           const SoftCard(child: Text('还没有心愿罐，点右上角“新增心愿”开始吧。')),
         for (final g in overview.goals) ...[

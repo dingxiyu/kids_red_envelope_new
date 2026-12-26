@@ -2,13 +2,13 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-/// 本地 SQLite 数据库管理 V2.7（12 张范式化表 + v1→v2→v3 增量迁移 + 双触发器 + 奖励积分与兑换比例）
+/// 本地 SQLite 数据库管理 V2.11（14 张范式化表 + 增量迁移 + 双触发器 + 奖励积分与礼物兑换）
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
   static const String _dbName = 'kids_red_envelope_v2.db';
-  static const int _dbVersion = 5;
+  static const int _dbVersion = 6;
 
   Database? _db;
 
@@ -33,6 +33,7 @@ class AppDatabase {
           await db.execute(stmt);
         }
         await _seedMultiChildDemo(db);
+        await _seedSampleGifts(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -46,6 +47,9 @@ class AppDatabase {
         }
         if (oldVersion < 5) {
           await _migrateV4ToV5(db);
+        }
+        if (oldVersion < 6) {
+          await _migrateV5ToV6(db);
         }
       },
     );
@@ -171,6 +175,111 @@ class AppDatabase {
         'CREATE INDEX IF NOT EXISTS idx_points_child_date ON points_ledger(child_id, tx_date DESC, id DESC);',
       );
     });
+  }
+
+  /// V5 → V6：新增礼物目录与兑换记录表，并写入示例礼物
+  Future<void> _migrateV5ToV6(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS gifts (
+          id              INTEGER PRIMARY KEY AUTOINCREMENT,
+          name            TEXT    NOT NULL,
+          emoji           TEXT    NOT NULL DEFAULT '🎁',
+          description     TEXT,
+          points_cost     INTEGER NOT NULL DEFAULT 0 CHECK (points_cost >= 0),
+          cash_minor_cost INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_cost >= 0),
+          stock           INTEGER NOT NULL DEFAULT -1,
+          is_active       INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+          sort_order      INTEGER NOT NULL DEFAULT 0,
+          created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+          CHECK (points_cost > 0 OR cash_minor_cost > 0)
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS gift_redemptions (
+          id               INTEGER PRIMARY KEY AUTOINCREMENT,
+          child_id         INTEGER NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+          gift_id          INTEGER NOT NULL REFERENCES gifts(id) ON DELETE RESTRICT,
+          points_used      INTEGER NOT NULL DEFAULT 0 CHECK (points_used >= 0),
+          cash_minor_used  INTEGER NOT NULL DEFAULT 0 CHECK (cash_minor_used >= 0),
+          account_id       INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+          tx_id            INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+          points_ledger_id INTEGER REFERENCES points_ledger(id) ON DELETE SET NULL,
+          note             TEXT,
+          redeemed_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+      );
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_gifts_active ON gifts(is_active, sort_order, id);');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_gift_redemptions_child ON gift_redemptions(child_id, redeemed_at DESC);',
+    );
+    await _seedSampleGifts(db);
+  }
+
+  Future<void> _seedSampleGifts(Database db) async {
+    final count = Sqflite.firstIntValue(
+          await db.rawQuery('SELECT COUNT(*) FROM gifts'),
+        ) ??
+        0;
+    if (count > 0) return;
+    final samples = [
+      {
+        'name': '冰淇淋',
+        'emoji': '🍦',
+        'description': '周末出门买一支喜欢的冰淇淋',
+        'points_cost': 10,
+        'cash_minor_cost': 800,
+        'stock': -1,
+        'sort_order': 10,
+      },
+      {
+        'name': '新绘本',
+        'emoji': '📖',
+        'description': '选一本喜欢的绘本或故事书',
+        'points_cost': 30,
+        'cash_minor_cost': 2500,
+        'stock': -1,
+        'sort_order': 20,
+      },
+      {
+        'name': '乐高小盒',
+        'emoji': '🧱',
+        'description': '一个小盒乐高积木',
+        'points_cost': 80,
+        'cash_minor_cost': 5900,
+        'stock': 5,
+        'sort_order': 30,
+      },
+      {
+        'name': '电影票',
+        'emoji': '🎬',
+        'description': '和爸爸妈妈一起去看一场电影',
+        'points_cost': 50,
+        'cash_minor_cost': 4000,
+        'stock': -1,
+        'sort_order': 40,
+      },
+      {
+        'name': '零花钱日',
+        'emoji': '🧧',
+        'description': '额外一天小额零花（由家长兑现）',
+        'points_cost': 20,
+        'cash_minor_cost': 0,
+        'stock': -1,
+        'sort_order': 50,
+      },
+      {
+        'name': '公园野餐',
+        'emoji': '🧺',
+        'description': '周末去公园野餐半日',
+        'points_cost': 0,
+        'cash_minor_cost': 3000,
+        'stock': -1,
+        'sort_order': 60,
+      },
+    ];
+    for (final g in samples) {
+      await db.insert('gifts', g);
+    }
   }
 
   List<String> _splitSqlStatements(String script) {
