@@ -579,6 +579,43 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
     );
   }
 
+  /// 修正误选的股票 / ETF 类型（不影响持仓与流水，只改分类展示）
+  Future<void> _showFixAssetTypeDialog() async {
+    final assets = await widget.repository.listTradableAssets();
+    if (!mounted) return;
+    if (assets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('还没有股票/ETF 标的，请先「新增股票/ETF」')),
+      );
+      return;
+    }
+
+    final result = await showDialog<_FixAssetTypeResult>(
+      context: context,
+      builder: (_) => _FixAssetTypeDialog(assets: assets),
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      await widget.repository.updateAssetType(
+        assetId: result.assetId,
+        assetType: result.newType,
+      );
+      if (!mounted) return;
+      await widget.onChanged();
+      if (!mounted) return;
+      await _loadLists();
+      if (!mounted) return;
+      final label = result.newType == 'ETF' ? 'ETF' : '股票';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已将 ${result.symbol} 修正为$label')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('修正失败：$e')));
+    }
+  }
+
   Future<void> _showTradeOrPriceDialog() async {
     final assets = await widget.repository.listTradableAssets();
     final children = widget.familyOverview.childrenOverviews.map((e) => e.child).toList();
@@ -756,6 +793,16 @@ class _ParentDeskScreenState extends State<ParentDeskScreen> {
                     onPressed: _showAddAssetDialog,
                     icon: const Icon(Icons.add_chart_rounded, size: 16),
                     label: const Text('新增股票/ETF'),
+                  ),
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0x28FFFFFF),
+                      foregroundColor: Colors.white,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _showFixAssetTypeDialog,
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                    label: const Text('修正类型'),
                   ),
                   FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
@@ -3321,6 +3368,141 @@ class _GiftManageSheetState extends State<_GiftManageSheet> {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+class _FixAssetTypeResult {
+  const _FixAssetTypeResult({
+    required this.assetId,
+    required this.symbol,
+    required this.newType,
+  });
+
+  final int assetId;
+  final String symbol;
+  final String newType;
+}
+
+/// 家长端：把误标成 ETF 的股票改回股票，或反过来
+class _FixAssetTypeDialog extends StatefulWidget {
+  const _FixAssetTypeDialog({required this.assets});
+
+  final List<AssetInfo> assets;
+
+  @override
+  State<_FixAssetTypeDialog> createState() => _FixAssetTypeDialogState();
+}
+
+class _FixAssetTypeDialogState extends State<_FixAssetTypeDialog> {
+  late int _selectedId;
+  late String _newType;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedId = widget.assets.first.id;
+    _syncTypeFromSelection();
+  }
+
+  void _syncTypeFromSelection() {
+    final a = widget.assets.firstWhere((e) => e.id == _selectedId);
+    // 默认切到另一类，方便一键修正
+    _newType = a.assetType == 'ETF' ? 'STOCK' : 'ETF';
+  }
+
+  AssetInfo get _current => widget.assets.firstWhere((e) => e.id == _selectedId);
+
+  @override
+  Widget build(BuildContext context) {
+    final cur = _current;
+    final curLabel = cur.assetType == 'ETF' ? 'ETF' : '股票';
+    final newLabel = _newType == 'ETF' ? 'ETF' : '股票';
+
+    return AlertDialog(
+      backgroundColor: AppColors.creamCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text('修正股票 / ETF 类型'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              '仅修改分类（影响花园里「股票小树 / ETF 果篮」归类），不改持仓数量、成本与流水。',
+              style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<int>(
+              value: _selectedId,
+              decoration: const InputDecoration(labelText: '选择标的'),
+              items: [
+                for (final a in widget.assets)
+                  DropdownMenuItem(
+                    value: a.id,
+                    child: Text(
+                      '${a.symbol} · ${a.name}（${a.assetType == 'ETF' ? 'ETF' : '股票'}）',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (id) {
+                if (id == null) return;
+                setState(() {
+                  _selectedId = id;
+                  _syncTypeFromSelection();
+                });
+              },
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '当前类型：$curLabel',
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 10),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'STOCK', label: Text('改为股票'), icon: Icon(Icons.park_rounded, size: 16)),
+                ButtonSegment(value: 'ETF', label: Text('改为 ETF'), icon: Icon(Icons.shopping_basket_rounded, size: 16)),
+              ],
+              selected: {_newType},
+              onSelectionChanged: (s) => setState(() => _newType = s.first),
+            ),
+            if (_newType == cur.assetType) ...[
+              const SizedBox(height: 10),
+              Text(
+                '已与当前类型相同，无需修改。',
+                style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
+              ),
+            ] else ...[
+              const SizedBox(height: 10),
+              Text(
+                '将把 ${cur.symbol} 从「$curLabel」改为「$newLabel」。',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.growTeal, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(
+          onPressed: _newType == cur.assetType
+              ? null
+              : () {
+                  Navigator.pop(
+                    context,
+                    _FixAssetTypeResult(
+                      assetId: cur.id,
+                      symbol: cur.symbol,
+                      newType: _newType,
+                    ),
+                  );
+                },
+          child: const Text('确认修正'),
+        ),
+      ],
     );
   }
 }

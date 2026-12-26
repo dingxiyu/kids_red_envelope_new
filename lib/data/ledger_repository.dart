@@ -587,6 +587,14 @@ class LedgerRepository {
         if (normName.isNotEmpty) updates['name'] = normName;
         if (cleanThesis != null) updates['thesis_note'] = cleanThesis;
         if (dividendYieldBps >= 0) updates['dividend_yield_bps'] = dividendYieldBps;
+        // 允许用「新增标的」表单顺带修正误选的 STOCK/ETF 类型
+        final at = assetType.trim().toUpperCase();
+        if (at == 'STOCK' || at == 'ETF') {
+          final curType = (existing.first['asset_type'] as String?) ?? '';
+          if (curType != at && curType != 'CASH') {
+            updates['asset_type'] = at;
+          }
+        }
         if (updates.isNotEmpty) {
           await txn.update('assets', updates, where: 'id = ?', whereArgs: [assetId]);
         }
@@ -744,6 +752,38 @@ class LedgerRepository {
       where: 'id = ?',
       whereArgs: [assetId],
     );
+  }
+
+  /// 修正标的类型（STOCK ↔ ETF）。仅允许在股票与 ETF 之间切换，不影响持仓与流水。
+  Future<void> updateAssetType({
+    required int assetId,
+    required String assetType,
+  }) async {
+    final normalized = assetType.trim().toUpperCase();
+    if (normalized != 'STOCK' && normalized != 'ETF') {
+      throw ArgumentError('类型只能是 STOCK 或 ETF');
+    }
+    final db = await _appDb.database;
+    final rows = await db.query(
+      'assets',
+      columns: ['id', 'asset_type', 'symbol', 'name'],
+      where: 'id = ?',
+      whereArgs: [assetId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw StateError('标的不存在');
+    final current = (rows.first['asset_type'] as String?) ?? '';
+    if (current == 'CASH') {
+      throw StateError('现金字典不可改为股票/ETF');
+    }
+    if (current == normalized) return;
+    final n = await db.update(
+      'assets',
+      {'asset_type': normalized},
+      where: "id = ? AND asset_type IN ('STOCK','ETF')",
+      whereArgs: [assetId],
+    );
+    if (n == 0) throw StateError('无法更新该标的类型');
   }
 
   Future<List<SourceTag>> listSources() async {
